@@ -31,7 +31,7 @@ async function holdAnswerShown(page: Page) {
     // This test holds a valid acknowledgement; keep the presentation watchdog
     // from replacing the iframe while grading gates are inspected.
     const timer = window.setTimeout.bind(window);
-    window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => timer(handler, delay === 250 && window.__holdAnswerShown ? 30000 : delay, ...args)) as typeof window.setTimeout;
+    window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => timer(handler, delay === 5000 && window.__holdAnswerShown ? 30000 : delay, ...args)) as typeof window.setTimeout;
     const Channel = window.MessageChannel;
     window.MessageChannel = class extends Channel {
       constructor() {
@@ -78,7 +78,7 @@ async function fixture(page: Page, origin: string) {
     studied: { cards: 0, answers: 0, milliseconds: 0 }, settings: { ...settings }, requests: [] as { name: string; body: Record<string, unknown> }[], answers: [] as AnswerRequest[],
     answerGate: null as Promise<void> | null, prepareGate: null as Promise<void> | null, answerError: false, responseLost: false, answerSession: "", dayChanged: false, changed: false, notCurrent: false, leech: false, limit: false, empty: false, nothing: false,
     overviewError: "", startError: "", prepareError: "", refreshError: "", resumeError: "", resumeResult: "resumed" as "resumed" | "expired" | "displaced", customReceiptOnly: false, recovery: { scope: { all: true } } as Recovery,
-    settingsError: "", repeat: false, editConflict: false, actionError: false, deckActionError: false, customNone: false, customResponseLost: false, customIncreases: 0, revision: "revision-one", title: "Synthetic front", fields: { Front: "Synthetic front", Back: "Synthetic back" },
+    settingsError: "", repeat: false, editConflict: false, actionError: false, actionGone: false, rebuilt: false, endError: "" as "" | "lost" | "session_gone", deckActionError: false, customNone: false, customResponseLost: false, customIncreases: 0, revision: "revision-one", title: "Synthetic front", fields: { Front: "Synthetic front", Back: "Synthetic back" },
     history: [] as Head[], receipts: new Map<string, object>(), customReceipts: new Map<string, object>(), actionReceipts: new Map<string, Head>(), syncedWrites: [] as object[], deckActions: [] as object[],
   };
   const overview = (): Overview => ({ generation: state.generation, server_now: now,
@@ -123,7 +123,7 @@ async function fixture(page: Page, origin: string) {
       expect(body.minutes_west).toEqual(expect.any(Number));
       if (state.resumeError) return error(state.resumeError, 503);
       if (state.resumeResult !== "resumed") return reply({ result: state.resumeResult });
-      if (body.session_id !== null && body.session_id !== state.session) return reply({ result: "displaced" });
+      if (body.session_id !== null && body.session_id !== state.session && !state.rebuilt) return reply({ result: "displaced" });
       return reply({ result: "resumed", started: started() });
     }
     if (name === "settings") {
@@ -159,6 +159,7 @@ async function fixture(page: Page, origin: string) {
     }
     if (name === "action") {
       if (state.actionError) return route.abort("failed");
+      if (state.actionGone) { state.actionGone = false; state.session = "session-two"; state.rebuilt = true; return error("session_gone"); }
       const saved = state.actionReceipts.get(String(body.action_id)); if (saved) return reply({ head: saved });
       const action = body.action as Action; state.history.push(structuredClone(state.head)); const current = state.head.cards[0]!;
       if (action.kind === "flag") current.flag = action.flag;
@@ -184,7 +185,7 @@ async function fixture(page: Page, origin: string) {
       if (state.customResponseLost) { state.customResponseLost = false; return route.abort("failed"); }
       return reply(result);
     }
-    if (name === "end") return reply(null);
+    if (name === "end") return state.endError === "lost" ? route.abort("failed") : state.endError ? error(state.endError) : reply(null);
     return error("invalid_request", 400);
   });
   return state;
@@ -249,7 +250,7 @@ for (const code of ["collection_busy", "service_unavailable"]) test(`initial ove
   const retry = page.getByRole("button", { name: "Try again", exact: true });
   await expect(retry).toBeVisible(); expect(state.requests.map(item => item.name)).toEqual(["overview"]);
   state.overviewError = ""; await retry.click();
-  await expect(page.getByText("6 cards", { exact: true })).toBeVisible(); await expect(retry).toHaveCount(0);
+  await expect(page.getByText("6 cards in 1 deck · about 3 min", { exact: true })).toBeVisible(); await expect(retry).toHaveCount(0);
   expect(state.requests.map(item => item.name)).toEqual(["overview", "overview"]);
 });
 
@@ -257,7 +258,7 @@ for (const operation of ["start", "deck-action"] as const) test(`overview retry 
   const state = await fixture(page, baseURL!);
   if (operation === "start") {
     await start(page); await page.getByRole("button", { name: "Decks", exact: true }).click();
-    await expect(page.getByText("6 cards", { exact: true })).toBeVisible();
+    await expect(page.getByText("6 cards in 1 deck · about 3 min", { exact: true })).toBeVisible();
   } else {
     await page.goto("/study/deck?id=20"); await page.getByRole("button", { name: "Rebuild", exact: true }).click();
     await expect(page.getByText("Deck rebuilt", { exact: true })).toBeVisible();
@@ -307,7 +308,7 @@ test("practice totals after undo, redo and summary are read from the bound sessi
   await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled(); await page.getByRole("button", { name: "Decks", exact: true }).click();
   const summary = page.getByRole("region", { name: "Session finished" });
   await expect(summary).toBeVisible(); await expect.poll(() => state.requests.filter(item => item.name === "resume").length).toBe(3);
-  await expect(summary.getByRole("heading", { name: "1", exact: true })).toBeVisible(); await expect(summary.getByText("cards in 3 seconds", { exact: true })).toBeVisible();
+  await expect(summary.getByRole("heading", { name: "1", exact: true })).toBeVisible(); await expect(summary.getByText("card in 3 seconds", { exact: true })).toBeVisible();
   expect(state.requests.filter(item => item.name === "start")).toHaveLength(0);
   for (const read of state.requests.filter(item => item.name === "resume")) expect(read.body.session_id).toBe("session-one");
   expect(state.head.cards.every(item => item.practice)).toBe(true);
@@ -522,7 +523,7 @@ test("a later card replaces queued answer audio before the preserved clip ends",
 for (const width of [1280, 390, 320]) {
   test(`study, deck, activity and settings at ${width}px`, async ({ page, baseURL }, info) => {
     await page.setViewportSize({ width, height: 900 }); await fixture(page, baseURL!); await page.goto("/");
-    await expect(page).toHaveURL(/\/study$/); await expect(page.getByText("6 cards", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/study$/); await expect(page.getByText("6 cards in 1 deck · about 3 min", { exact: true })).toBeVisible();
     const nav = page.getByRole("navigation", { name: "Account", exact: true }); await expect(nav.getByRole("link").first()).toHaveText("Study");
     if (width === 390) {
       await expect(nav.getByRole("link")).toHaveText(["Study", "Collection", "Browse", "Connection", "Security"]);
@@ -1377,4 +1378,52 @@ for (const code of ["collection_busy", "service_unavailable"]) test(`a ${code} r
   const retry = page.getByRole("button", { name: "Try again", exact: true }); await expect(retry).toHaveCount(1);
   state.actionError = false; await retry.click(); await expect(question(page, "2")).toBeVisible(); await expect(retry).toHaveCount(0);
   expect(state.requests.filter(item => item.name === "action").map(item => item.body)).toEqual([original, original]);
+});
+
+test("the overview states today's work in one line of ordinary text", async ({ page, baseURL }) => {
+  await fixture(page, baseURL!); await page.goto("/study");
+  const summary = page.getByText("6 cards in 1 deck · about 3 min", { exact: true });
+  await expect(summary).toBeVisible(); expect(await summary.evaluate(node => getComputedStyle(node).fontSize)).toBe("16px");
+  await expect(page.getByRole("button", { name: "Study", exact: true })).toHaveCount(1);
+});
+test("card audio really plays under the page policy", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.head = head([audible("1"), card("2")]);
+  // 0.2 s of silence: 8 kHz, mono, 8 bit.
+  const wav = Buffer.alloc(44 + 1600, 128);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + 1600, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28); wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write("data", 36); wav.writeUInt32LE(1600, 40);
+  await page.route("**/api/me/study/media", route => route.fulfill({ contentType: "audio/wav", body: wav }));
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const Native = window.Audio, ended = (window as unknown as { __ended: string[] }).__ended = [];
+    window.Audio = class extends Native { constructor(source?: string) { super(source); this.addEventListener("ended", () => (ended as string[]).push("ended")); } };
+  });
+  await start(page);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __ended: string[] }).__ended.length)).toBe(2);
+});
+test("an action on an expired session leaves grading available after recovery", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page); state.actionGone = true;
+  await page.keyboard.press("*");
+  await expect.poll(() => state.requests.filter(item => item.name === "resume").length).toBeGreaterThan(0);
+  await expect(question(page)).toBeVisible(); await reveal(page);
+  await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled();
+  await page.keyboard.press("3"); await expect.poll(() => state.answers.length).toBe(1);
+  expect(state.answers[0]!.session_id).toBe("session-two");
+});
+for (const endError of ["lost", "session_gone"] as const) test(`leaving an unanswered review works when ending it fails (${endError})`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await start(page); state.endError = endError;
+  await page.getByRole("button", { name: /Decks/ }).first().click();
+  await expect(page).toHaveURL(/\/study$/); await expect(page.getByRole("heading", { name: "Study", exact: true })).toBeVisible();
+});
+test("the learn ahead limit saves the finished number once", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); await page.goto("/study/settings");
+  const field = page.getByLabel("Learn ahead limit, in minutes", { exact: false }); await expect(field).toHaveValue("20");
+  await field.fill(""); await field.pressSequentially("120", { delay: 500 }); expect(state.syncedWrites).toHaveLength(0);
+  await field.press("Enter"); await expect.poll(() => state.syncedWrites.length).toBe(1);
+  expect((state.syncedWrites[0] as { changes: unknown }).changes).toEqual({ learn_ahead_minutes: 120 });
+});
+test("cancelling a busy reload returns to Study", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.resumeError = "collection_busy"; await page.goto("/study/session");
+  await page.getByRole("dialog", { name: "The collection is busy" }).getByRole("button", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(/\/study$/); await expect(page.getByRole("button", { name: "Study", exact: true })).toBeVisible();
 });

@@ -178,6 +178,16 @@ for (const deck of ["1", "2"]) test(`study deck ${deck} scope survives other fil
   await expect.poll(() => state.pages.at(-1)).toEqual({ query: "", field: "Example", deck_id: "1", state: "new", limit: 50 });
 });
 
+test("dark appearance keeps search matches readable", async ({ page, baseURL }) => {
+  await page.emulateMedia({ colorScheme: "dark" }); await fixture(page, baseURL!); await page.goto("/browse"); await search(page, "aprovechar");
+  await expect(rows(page).first().locator("mark")).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+test("a link to one card opens it beside the list", async ({ page, baseURL }) => {
+  await fixture(page, baseURL!); await page.goto("/browse?card_id=201");
+  await expect(page.getByText("201", { exact: true })).toBeVisible(); await expect(rows(page)).toHaveCount(3);
+});
+
 test("a Study scope still clears Browse on a response account mismatch", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); await page.goto("/browse?study_deck_id=1");
   await expect(rows(page)).toHaveCount(3); state.responseAccount = "synthetic-other";

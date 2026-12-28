@@ -20,7 +20,7 @@ test("plain cards fetch nothing; fresh private channels reuse one inert asset an
   const store = createMathComponents(manifest, async (path, options) => {
     requests++;
     assert.equal(path, manifest.path);
-    assert.deepEqual(options, { credentials: "omit", cache: "no-store", redirect: "error", mode: "same-origin", referrerPolicy: "no-referrer" });
+    assert.deepEqual(options, { credentials: "omit", cache: "default", redirect: "error", mode: "same-origin", referrerPolicy: "no-referrer" });
     return response(source);
   });
   assert.equal(requests, 0);
@@ -101,4 +101,19 @@ test("late asset completion cannot reply to a retired port or a different showin
     release(response(source));
     await next;
   }
+});
+
+test("a download that never completed is asked for again by a later card", { timeout: 5000 }, async () => {
+  const { source, manifest } = fixture();
+  let requests = 0;
+  const store = createMathComponents(manifest, async () => {
+    if (++requests === 1) throw new TypeError("Synthetic connection loss");
+    return new Response(source, { headers: { "content-type": "application/json; charset=utf-8" } });
+  });
+  const ask = (key: string) => new Promise<string>(resolve => {
+    store.channel({ postMessage: () => resolve("delivered") }, () => key, () => true, () => {}, () => resolve("failed"))({ m: "math_component", key, component: "tex-svg.js" });
+  });
+  assert.equal(await ask("first"), "failed");
+  assert.equal(await ask("next"), "delivered");
+  assert.equal(requests, 2);
 });

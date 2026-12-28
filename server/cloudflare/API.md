@@ -113,7 +113,7 @@ The account-free GET/HEAD `/study/card-frame` serves the fixed document from
 The build fills its library markers from pinned project runtime/vendor inputs,
 verifies the resulting exact bytes and packages them as `card-frame.html`; that asset filename is
 not a public route. Every other response retains DENY, and the shell policy
-permits only same-origin frames with `frame-src 'self'`.
+permits only same-origin frames with `frame-src 'self'` and local card audio with `media-src 'self' blob:`.
 
 Only exact browser navigation routes receive the built SPA entry asset. Hashed
 asset paths use the local ASSETS binding. Unknown paths, direct `/index.html`,

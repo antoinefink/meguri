@@ -4,8 +4,9 @@ Current policy (2026-11-17): independently authored Meguri material, including t
 
 ## Online study boundary (2026-12-24)
 
-The current server uses only `meguri-model` from the MIT core workspace.
-W14 can add the following paths under `core/crates` for online study.
+Besides `meguri-model`, the server uses the following MIT crates from
+`core/crates`, for online study (W14) only. `server/Cargo.lock` is the
+resolved graph. The trial below preceded it.
 The server retains ownership of SQLite, publication, sync stamps and recovery.
 Keep device file opening, migrations, undo journals, test hooks and
 `meguri-engine` out of the release. No reference runtime belongs to this graph.

@@ -310,7 +310,7 @@ test("only the exact fixed document has the sandbox policy; all study pages keep
   for (const path of ["/study", "/study/deck?id=synthetic", "/study/session", "/study/settings", "/login"]) {
     const shell = await request.get(path);
     expect(shell.status()).toBe(200); expect(shell.headers()["x-frame-options"]).toBe("DENY");
-    expect(shell.headers()["content-security-policy"]).toContain("frame-src 'self'");
+    expect(shell.headers()["content-security-policy"]).toContain("frame-src 'self'; media-src 'self' blob:");
     expect(shell.headers()["content-security-policy"]).not.toContain("unsafe-inline");
   }
   for (const path of ["/study/card-frame/", "/study/card-frame?unexpected=1", "/card-frame.html"]) expect((await request.get(path)).status()).not.toBe(200);
@@ -328,6 +328,18 @@ test("scripts work but cookies, storage, parent access and WebRTC do not", async
   </script>`);
   expect(JSON.parse(await card(page).locator("#results").innerText())).toEqual({ cookie: "blocked", local: "blocked", session: "blocked", parent: "blocked", rtc: "undefined", webkitRtc: "undefined", eval: 5, ready: "complete" });
   expect(await page.evaluate(() => localStorage.getItem("frame-isolation-sentinel"))).toBe("synthetic-parent-value");
+});
+test("a script cannot hold a nested document, which would have its own WebRTC", async ({ page }) => {
+  await open(page);
+  await show(page, `<div id="host"></div><div id="nested"></div><script>
+    var made = '<script>parent.postMessage("nested ran", "*")<\\/script>', ran = 0;
+    addEventListener('message', event => { if (event.data === 'nested ran') ran++; });
+    function add(root) { var frame = document.createElement('iframe'); frame.srcdoc = made; root.appendChild(frame); return frame; }
+    var shadow = document.getElementById('host').attachShadow({ mode: 'closed' }), frames = [add(document.body), add(shadow)];
+    var wrapper = document.createElement('p'); frames.push(add(wrapper)); document.body.appendChild(wrapper);
+    setTimeout(() => { document.getElementById('nested').textContent = JSON.stringify([ran, frames.filter(frame => frame.isConnected).length]); }, 300);
+  </script>`);
+  await expect(card(page).locator("#nested")).toHaveText("[0,0]");
 });
 test("hostile network, form, top navigation and popup attempts never reach a destination", async ({ page }) => {
   const escaped: string[] = [];

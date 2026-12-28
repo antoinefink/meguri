@@ -17,11 +17,14 @@ export function createMathComponents(manifest: MathManifest, fetcher: typeof fet
         !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > manifest.bytes)) throw new Error("Invalid generated math inventory");
   let loaded: Promise<Record<string, string>> | undefined;
   function sources() {
-    // Retain success and failure alike: no request retries, including navigation.
+    // Share one request. Wrong bytes stay refused. Only a download that never
+    // completed is forgotten, so that a later card can ask again.
+    let received = false;
     return loaded ??= (async () => {
-      const response = await fetcher(manifest.path, { credentials: "omit", cache: "no-store", redirect: "error", mode: "same-origin", referrerPolicy: "no-referrer" });
+      const response = await fetcher(manifest.path, { credentials: "omit", cache: "default", redirect: "error", mode: "same-origin", referrerPolicy: "no-referrer" });
+      received = response.ok;
       if (!response.ok || response.headers.get("content-type") !== "application/json; charset=utf-8") throw new Error("Math asset unavailable");
-      const bytes = await response.arrayBuffer();
+      received = false; const bytes = await response.arrayBuffer(); received = true;
       if (bytes.byteLength !== manifest.bytes) throw new Error("Math asset size differs");
       const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(byte => byte.toString(16).padStart(2, "0")).join("");
       if (digest !== manifest.sha256) throw new Error("Math asset digest differs");
@@ -34,7 +37,7 @@ export function createMathComponents(manifest: MathManifest, fetcher: typeof fet
           Object.entries(manifest.components).some(([name, size]) => !Object.hasOwn(components, name) ||
             typeof components[name] !== "string" || new TextEncoder().encode(components[name]).length !== size)) throw new Error("Math components differ");
       return components as Record<string, string>;
-    })();
+    })().catch(caught => { if (!received) loaded = undefined; throw caught; });
   }
   return {
     channel(port: Pick<MessagePort, "postMessage">, currentKey: () => string, current: () => boolean, demand: () => void | (() => void), failure: () => void) {

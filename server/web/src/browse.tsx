@@ -39,6 +39,8 @@ export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigatio
   const listRequest = useRef<AbortController | null>(null), detailRequest = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null), editor = useRef<HTMLDivElement>(null), heading = useRef<HTMLHeadingElement>(null);
   const scroll = useRef(0), pageScroll = useRef(0), listFocus = useRef<string | null>(null), matchField = useRef<string | null>(null);
+  // Study links to one card. Open it beside the list, once.
+  const linkedCard = useRef(/^[1-9]\d{0,18}$/.exec(new URLSearchParams(location.search).get("card_id") ?? "")?.[0] ?? null);
   const currentScope = useRef(scope); currentScope.current = scope;
   const type = catalog?.note_types.find(nt => nt.note_type_id === newType);
   const names = adding ? type?.field_names ?? [] : detail?.field_names ?? [];
@@ -129,7 +131,8 @@ export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigatio
   }
   useEffect(() => {
     if (locked.current) return;
-    void readPage(scope);
+    const linked = linkedCard.current; linkedCard.current = null;
+    void readPage(scope).then(() => { if (linked && alive.current && currentScope.current === scope) void open({ card_id: linked, field: null }, "heading"); });
   }, [scope]);
   useLayoutEffect(() => {
     if (!detail && !adding) {
@@ -151,7 +154,7 @@ export function Browse({ accountId, sessionLoss, refreshIdentity, guardNavigatio
     const input = target === "field" && matchField.current ? Array.from(editor.current?.querySelectorAll<HTMLTextAreaElement>("textarea") ?? []).find(el => el.dataset.field === matchField.current) : null;
     (input ?? heading.current)?.focus();
   }, [detail?.card.card_id, adding]);
-  async function open(card: BrowseCard, focus: OpenFocus = "field") {
+  async function open(card: Pick<BrowseCard, "card_id" | "field">, focus: OpenFocus = "field") {
     if (locked.current || writing.current || !mayLeave()) return;
     detailRequest.current?.abort(); const controller = new AbortController(); detailRequest.current = controller;
     stopList(true); restoreRowFocus.current = false;

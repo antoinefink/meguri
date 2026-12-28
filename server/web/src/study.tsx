@@ -10,7 +10,7 @@ import { StudyActivity } from "./study-activity";
 import { StudySettings } from "./study-settings";
 import { StudyReview } from "./study-review";
 import type { CustomRequest, CustomStudy, DeckActionRequest, DeckNode, Overview, ReceiptStarted, ResumeMetadata, ResumeRequest, Scope, Started } from "./study-types";
-import { clockTime, Count, CountSplit, duration, StudyButton, StudyDialog, StudyIcon, StudyLoading, total } from "./study-ui";
+import { clockTime, Count, duration, StudyButton, StudyDialog, StudyIcon, StudyLoading, total } from "./study-ui";
 import "./study.css";
 export interface StudyProps { me: Me; path: string; visit: number; go: (path: string, message?: string, replace?: boolean) => void; guardNavigation: (guard: (() => boolean) | null) => void; onIdentity: (me: Me | null) => void; support: PasskeySupport }
 const flatten = (decks: DeckNode[]): DeckNode[] => decks.flatMap(deck => [deck, ...flatten(deck.children)]);
@@ -106,9 +106,15 @@ export function Study(props: StudyProps) {
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", visible); };
   }, [overview, path]);
   async function transact(operation: () => Promise<void>) {
-    if (writing.current) return; writing.current = true; setBusy(true); setError(""); retry.current = null;
+    if (writing.current) return; writing.current = true; setBusy(true); setError(""); setNotice(""); retry.current = null;
     try { await operation(); } catch (caught) { if (alive.current) fail(caught, () => transact(operation)); }
     finally { writing.current = false; if (alive.current) setBusy(false); }
+  }
+  useEffect(() => setNotice(""), [path]);
+  function closeDialog() {
+    setDialog(null);
+    // Without a session there is no review to go back to.
+    if (path === "/study/session" && !session) go("/study", undefined, true);
   }
   function start(scope: Scope) {
     if (!overview || !allowCustomNavigation()) return;
@@ -169,12 +175,13 @@ export function Study(props: StudyProps) {
         <div className="st-dname" style={{ paddingLeft: `${level * 1.25}rem` }}>{deck.children.length ? <button className="st-tri" aria-expanded={open} aria-label={`Subdecks of ${deck.name}`} onClick={() => toggle(deck, !open)}><StudyIcon name="chevron" /></button> : <span className="st-pad" />}
           <button className="st-open" onClick={() => navigate(deckPath(deck.deck_id))}>{deck.name.split("::").at(-1)}</button></div>
         {(["new", "learning", "review"] as const).map(kind => <div className="st-n" key={kind}><Count kind={kind} value={deck.counts[kind]} /></div>)}
-        <StudyButton disabled={busy || n === 0} onClick={() => start({ deck_id: deck.deck_id })} aria-label={`Study ${deck.name}`}>Study</StudyButton>
+        <StudyButton secondary disabled={busy || n === 0} onClick={() => start({ deck_id: deck.deck_id })} aria-label={`Study ${deck.name}`}>Study</StudyButton>
         <button className="st-one" aria-label={`Open ${deck.name}, ${n} ${n === 1 ? "card" : "cards"}`} onClick={() => navigate(deckPath(deck.deck_id))}><span>{n || ""}</span><span aria-hidden="true">›</span></button>
       </div>{open && rows(deck.children, level + 1)}</div>;
     });
   }
   const allDecks = flatten(overview?.decks ?? []), deckId = new URLSearchParams(location.search).get("id"), deck = allDecks.find(item => item.deck_id === deckId);
+  const waiting = overview ? total(overview.waiting) : 0;
   const waitingDecks = overview?.decks.filter(item => total(item.counts) > 0).length ?? 0;
   function openCustom(id: string) {
     const request = pendingCustom.current;
@@ -189,11 +196,15 @@ export function Study(props: StudyProps) {
   if (path === "/study/settings") return <StudySettings key={visit} account={me.id} go={go} fail={caught => {
     const problem = asError(caught);
     if (problem.status === 401 || problem.code === "stale_authority") { props.onIdentity(null); go("/login", "Sign in to continue.", true); }
-    else fail(caught);
+    // Settings shows its other errors itself. A dialog would only open later.
+    else if (problem.code === "generation_changed" || problem.code === "study_unavailable") fail(caught);
   }} />;
   return <div className="st-page st-stack" aria-busy={busy}>
     {path === "/study/deck" && <StudyButton plain className="st-crumb" onClick={() => navigate("/study")}><StudyIcon name="back" />Study</StudyButton>}
-    <div className="st-head"><h1>{path === "/study/deck" ? deck?.name ?? "Deck" : "Study"}</h1>{path !== "/study/deck" && <StudyButton secondary className="st-iconbtn" aria-label="Study settings" title="Study settings" onClick={() => navigate("/study/settings")}><svg className="st-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h4m4 0h8M4 12h10m4 0h2M4 18h2m4 0h10" /><circle cx="10" cy="6" r="2" /><circle cx="16" cy="12" r="2" /><circle cx="8" cy="18" r="2" /></svg></StudyButton>}</div>
+    <div className="st-head"><div className="st-title"><h1>{path === "/study/deck" ? deck?.name ?? "Deck" : "Study"}</h1>
+      {path !== "/study/deck" && overview && waiting > 0 && <p className="muted">{waiting.toLocaleString()} {waiting === 1 ? "card" : "cards"} in {waitingDecks} {waitingDecks === 1 ? "deck" : "decks"} · about {Math.max(1, Math.round(overview.estimated_seconds / 60))} min</p>}</div>
+      {path !== "/study/deck" && <div className="st-row"><StudyButton secondary className="st-iconbtn" aria-label="Study settings" title="Study settings" onClick={() => navigate("/study/settings")}><svg className="st-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h4m4 0h8M4 12h10m4 0h2M4 18h2m4 0h10" /><circle cx="10" cy="6" r="2" /><circle cx="16" cy="12" r="2" /><circle cx="8" cy="18" r="2" /></svg></StudyButton>
+        {waiting > 0 && <StudyButton disabled={busy} onClick={() => start({ all: true })}>Study</StudyButton>}</div>}</div>
     {notice && <p role="status" className="outcome">{notice}</p>}
     {error && <p role="status" className="outcome">{error} <StudyButton plain disabled={busy} onClick={() => void (retry.current ?? load)()}>Try again</StudyButton></p>}
     {!overview ? <StudyLoading /> : path === "/study/deck" ? !deck ? <p>This deck is no longer available. <StudyButton plain onClick={() => navigate("/study")}>Back to Study</StudyButton></p> : <>
@@ -204,8 +215,7 @@ export function Study(props: StudyProps) {
         <section className="st-card"><h2>Cards</h2><button className="st-linkrow" onClick={() => browse(deck.deck_id)}><span>All cards</span><span>{deck.total_cards} ›</span></button><button className="st-linkrow" onClick={() => browse(deck.deck_id, "suspended")}><span>Suspended</span><span>{deck.suspended} ›</span></button><button className="st-linkrow" onClick={() => browse(deck.deck_id, "buried")}><span>Buried until tomorrow</span><span>{deck.buried} ›</span></button>{deck.buried > 0 && <StudyButton secondary disabled={busy} onClick={() => deckAction(deck, "unbury")}>Unbury</StudyButton>}</section>
       </div>
     </> : !allDecks.some(item => item.total_cards > 0) ? <section className="st-card st-empty"><h2>No cards yet</h2><p>Sync a device to bring your decks here, or add a note in Browse.</p><div className="st-row"><StudyButton onClick={() => navigate("/connection")}>Connect a device</StudyButton><StudyButton secondary onClick={() => navigate("/browse")}>Open Browse</StudyButton></div></section> : <>
-      {total(overview.waiting) ? <section className="st-card st-today"><div className="st-stack"><h2 className="sr-only">Today</h2><p className="st-big">{total(overview.waiting)} {total(overview.waiting) === 1 ? "card" : "cards"}</p><div className="st-count-split"><CountSplit counts={overview.waiting} /></div><p className="muted st-small">In {waitingDecks} {waitingDecks === 1 ? "deck" : "decks"} · about {Math.max(1, Math.round(overview.estimated_seconds / 60))} min</p></div><StudyButton disabled={busy} onClick={() => start({ all: true })}>Study</StudyButton></section>
-        : <section className="st-card st-stack"><h2>Nothing to study right now</h2><p className="muted">{overview.next_learning_at ? `Next learning card at ${clockTime(overview.next_learning_at)}.` : `New cards and reviews arrive tomorrow at ${clockTime(overview.next_day_at)}.`}</p><div><StudyButton secondary disabled={busy} onClick={() => openCustom(overview.decks.find(item => !item.filtered)?.deck_id ?? overview.decks[0]!.deck_id)}>Custom study</StudyButton></div></section>}
+      {waiting === 0 && <section className="st-card st-stack"><h2>Nothing to study right now</h2><p className="muted">{overview.next_learning_at ? `Next learning card at ${clockTime(overview.next_learning_at)}.` : `New cards and reviews arrive tomorrow at ${clockTime(overview.next_day_at)}.`}</p><div><StudyButton secondary disabled={busy} onClick={() => openCustom(overview.decks.find(item => !item.filtered)?.deck_id ?? overview.decks[0]!.deck_id)}>Custom study</StudyButton></div></section>}
       <section className="st-stack"><h2 className="sr-only">Decks</h2><div className="st-card st-decks"><div className="st-dhead"><span>Deck</span><span>New</span><span>Learning</span><span>To review</span><span /></div>{rows(overview.decks)}</div></section>
       <div className="st-two"><StudyActivity days={overview.activity} serverNow={overview.server_now} /><section className="st-card st-stack"><h2>Studied today</h2><div className="st-today-bar"><i style={{ width: `${100 * overview.studied_today.cards / Math.max(1, overview.studied_today.cards + total(overview.waiting))}%` }} /></div><p>{overview.studied_today.cards ? `${overview.studied_today.cards} ${overview.studied_today.cards === 1 ? "card" : "cards"} in ${duration(overview.studied_today.milliseconds)}` : "No cards yet today"}</p></section></div>
       <p className="muted st-small">Reviews from your other devices appear here after those devices sync.</p>
@@ -220,9 +230,9 @@ export function Study(props: StudyProps) {
         {abandonCustom ? <><p role="alert">Abandoning does not undo this request. Starting another request may increase today’s limit again.</p><div className="st-actions"><StudyButton secondary onClick={() => setAbandonCustom(false)}>Keep request</StudyButton><StudyButton onClick={() => { retainCustom(null); customPrepared.current = false; setAbandonCustom(false); setError(""); retry.current = null; }}>Confirm abandonment</StudyButton></div></> : <div className="st-actions"><StudyButton secondary disabled={busy} onClick={() => setCustomDeck(null)}>Cancel</StudyButton>{customRequest && <StudyButton plain disabled={busy} onClick={() => setAbandonCustom(true)}>Abandon request</StudyButton>}<StudyButton type="submit" disabled={busy || !customValid}>{customRequest && !busy ? "Try again" : "Study"}</StudyButton></div>}
       </form>
     </StudyDialog>}
-    {dialog && <StudyDialog title={dialog === "busy" ? "The collection is busy" : dialog === "unsupported" ? "This deck can’t be studied here yet" : dialog === "prepare" ? "Could not prepare study" : "Sign in to continue"} close={() => setDialog(null)} locked={dialog === "signedout" || busy}>
+    {dialog && <StudyDialog title={dialog === "busy" ? "The collection is busy" : dialog === "unsupported" ? "This deck can’t be studied here yet" : dialog === "prepare" ? "Could not prepare study" : "Sign in to continue"} close={closeDialog} locked={dialog === "signedout" || busy}>
       <p>{dialog === "busy" ? "A device is syncing. Wait for it to finish, then start again." : dialog === "unsupported" ? "Its preset uses a setting that this server does not support. You can study it in the Meguri app." : dialog === "prepare" ? "Study could not be prepared. Your collection has not changed. Browse is still available." : "Your session ended. Sign in to continue."}</p>
-      {dialog === "signedout" ? <CredentialsForm mode="login" token="" clearToken={() => {}} onLogin={identity => { setSession(null); setOverview(null); props.onIdentity(identity); setDialog(null); if (identity.id === me.id) void load(); }} onSuccess={() => {}} support={props.support} link={(href, label) => <a href={href}>{label}</a>} /> : <div className="st-actions"><StudyButton secondary disabled={busy} onClick={() => setDialog(null)}>{dialog === "unsupported" ? "Close" : "Cancel"}</StudyButton>{dialog !== "unsupported" && <StudyButton disabled={busy} onClick={() => { setDialog(null); void (retry.current ?? load)(); }}>Try again</StudyButton>}</div>}
+      {dialog === "signedout" ? <CredentialsForm mode="login" token="" clearToken={() => {}} onLogin={identity => { setSession(null); setOverview(null); props.onIdentity(identity); setDialog(null); if (identity.id === me.id) void load(); }} onSuccess={() => {}} support={props.support} link={(href, label) => <a href={href}>{label}</a>} /> : <div className="st-actions"><StudyButton secondary disabled={busy} onClick={closeDialog}>{dialog === "unsupported" ? "Close" : "Cancel"}</StudyButton>{dialog !== "unsupported" && <StudyButton disabled={busy} onClick={() => { setDialog(null); void (retry.current ?? load)(); }}>Try again</StudyButton>}</div>}
     </StudyDialog>}
   </div>;
 }

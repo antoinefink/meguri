@@ -36,7 +36,6 @@ export const total = (counts: Counts) => counts.new + counts.learning + counts.r
 export const duration = (milliseconds: number) => milliseconds >= 60000 ? `${Math.floor(milliseconds / 60000)} ${milliseconds < 120000 ? "minute" : "minutes"}` : `${Math.floor(milliseconds / 1000)} ${Math.floor(milliseconds / 1000) === 1 ? "second" : "seconds"}`;
 export const clockTime = (at: number) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 export function Count({ kind, value }: { kind: keyof Counts; value: number }) { return <span className={`st-count ${value === 0 ? "zero" : `c${kind}`}`}>{value}</span>; }
-export function CountSplit({ counts }: { counts: Counts }) { return <p className="st-small"><Count kind="new" value={counts.new} /> new · <Count kind="learning" value={counts.learning} /> learning · <Count kind="review" value={counts.review} /> to review</p>; }
 export function Shortcuts({ singleKeys, close }: { singleKeys: boolean; close: () => void }) {
   const groups = [{ title: "Answer", entries: [["Show answer, then Good", "Space / Enter"], ["Again, Hard, Good, Easy", "1 2 3 4"], ["Undo / Redo", "U / Shift U"], ["Undo / Redo", "Ctrl or ⌘ Z / Shift Z"]] },
     { title: "Card and note", entries: [["Edit note", "E"], ["Save changes", "Ctrl or ⌘ Enter"], ["Flag, then choose", "F, 0–7"], ["Mark note", "*"], ["Bury card / note", "- / ="], ["Suspend card / note", "@ / !"], ["Set due date / Forget", "D / G"]] },

@@ -18,6 +18,10 @@ export interface StudyFrameProps {
   onFailure: () => void;
 }
 const route = "/study/card-frame";
+/** Decoding a large image on a phone can take several hundred milliseconds.
+ * This only detects a frame that stopped answering; the server owns the
+ * rendering budget (W14.6). */
+const showDeadline = 5000;
 
 /** One element, a new document and private port for each showing. Nothing
  * from a previous document can reach the new port, including queued messages. */
@@ -89,7 +93,7 @@ export function StudyFrame(props: StudyFrameProps) {
       if (!current() || version !== revision || !port) return;
       const message: ToFrame = { m: "show", key, side, html, css, review_extra, body_class: fallback || appearanceOnly ? "" : p.card.body_class,
         zoom: Number.isFinite(p.zoom) ? Math.min(2, Math.max(0.8, p.zoom)) : 1, dark: p.dark, media };
-      timer = setTimeout(fail, 250);
+      timer = setTimeout(fail, showDeadline);
       port.postMessage(message, media.map(item => item.bytes));
     }
     function loaded() {
@@ -107,7 +111,7 @@ export function StudyFrame(props: StudyFrameProps) {
         mathDeadline = true; clearTimer(); timer = setTimeout(fail, 30_000);
         const version = revision;
         return () => {
-          if (current() && port === ownPort && revision === version && rendering) { clearTimer(); timer = setTimeout(fail, 250); }
+          if (current() && port === ownPort && revision === version && rendering) { clearTimer(); timer = setTimeout(fail, showDeadline); }
         };
       }, fail);
       port.onmessage = event => {

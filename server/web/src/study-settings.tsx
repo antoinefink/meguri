@@ -38,11 +38,9 @@ export function StudySettings({ account, go, fail }: { account: string; go: (pat
     catch (caught) { if (live.current) { setError(errorMessage(asError(caught))); fail(caught); } }
     finally { writing.current = false; if (live.current) setBusy(false); }
   }
-  useEffect(() => {
-    if (!synced || busy || error || !/^\d{1,3}$/.test(learn) || Number(learn) === synced.learn_ahead_minutes) return;
-    const timer = setTimeout(() => void save({ learn_ahead_minutes: Number(learn) }), 400);
-    return () => clearTimeout(timer);
-  }, [learn, synced, busy, error]);
+  function saveLearn() {
+    if (synced && /^\d{1,3}$/.test(learn) && Number(learn) !== synced.learn_ahead_minutes) void save({ learn_ahead_minutes: Number(learn) });
+  }
   function toggle(label: string, help: string, checked: boolean, change: (value: boolean) => void, disabled = false) {
     return <label className="st-toggle"><span>{label}</span><input className="st-switch" type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={event => change(event.target.checked)} /><span className="muted st-small">{help}</span></label>;
   }
@@ -58,9 +56,7 @@ export function StudySettings({ account, go, fail }: { account: string; go: (pat
     <section className="st-card"><h2>Synced with your devices</h2>{!synced ? <><StudyLoading />{error && <StudyButton secondary onClick={() => retryRead(attempt => attempt + 1)}>Try again</StudyButton>}</> : <>
       {toggle("Show play buttons on cards with audio", "Changes how audio looks on every device.", synced.show_play_buttons, value => void save({ show_play_buttons: value }), busy)}
       {toggle("Stop audio when answering", "Audio from the last card stops when the next one appears.", synced.interrupt_audio, value => void save({ interrupt_audio: value }), busy)}
-      <label className="st-toggle"><span>Learn ahead limit, in minutes</span><input type="number" min={0} max={999} step={1} value={learn} disabled={busy} onChange={event => { setLearn(event.target.value); setError(""); }} onBlur={() => {
-        if (/^\d{1,3}$/.test(learn) && Number(learn) !== synced.learn_ahead_minutes) void save({ learn_ahead_minutes: Number(learn) });
-      }} aria-invalid={!/^\d{1,3}$/.test(learn)} /><span className="muted st-small">Shows a learning card early when nothing else is left.</span></label>
+      <label className="st-toggle"><span>Learn ahead limit, in minutes</span><input type="number" min={0} max={999} step={1} value={learn} disabled={busy} onChange={event => { setLearn(event.target.value); setError(""); }} onBlur={saveLearn} onKeyDown={event => { if (event.key === "Enter") saveLearn(); }} aria-invalid={!/^\d{1,3}$/.test(learn)} /><span className="muted st-small">Shows a learning card early when nothing else is left.</span></label>
       <label className="st-toggle"><span>Next day starts at</span><select value={hour} disabled={busy} onChange={event => { setHour(event.target.value); void save({ rollover_hour: Number(event.target.value) }); }}>{Array.from({ length: 24 }, (_, n) => <option key={n} value={n}>{String(n).padStart(2, "0")}:00</option>)}</select></label>
     </>}</section><p className="muted st-small">Press ? while you study to see them at any time. <StudyButton plain onClick={() => showKeys(true)}>Show shortcuts</StudyButton></p>
     {keys && <Shortcuts singleKeys={local.keys} close={() => showKeys(false)} />}

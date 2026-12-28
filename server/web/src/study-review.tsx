@@ -283,7 +283,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     try { await job(); }
     catch (caught) { if (alive.current) {
       const code = asError(caught).code;
-      if (["invalid_request", "not_found", "note_conflict", "generation_changed", "collection_busy"].includes(code)) actionRetry.current = null;
+      if (["invalid_request", "not_found", "note_conflict", "generation_changed", "collection_busy", "session_gone"].includes(code)) actionRetry.current = null;
       needsRefresh.current = true; fail(caught, () => mutationJob(job));
     } }
     finally { mutation.current = false; if (alive.current) { setWorking(false); current.current.working = false; } }
@@ -408,7 +408,10 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     if (pendingRef.current || mutation.current || endRequested.current) return;
     endRequested.current = true;
     await mutationJob(async () => {
-      await studyApi("end", { session_id: current.current.sessionId }, me.id, lifetime.current.signal);
+      // Nothing is unsaved here. A session that already ended, or a lost
+      // connection, must not keep the member in review.
+      try { await studyApi("end", { session_id: current.current.sessionId }, me.id, lifetime.current.signal); }
+      catch (caught) { if (!["session_gone", "connection_lost"].includes(asError(caught).code)) throw caught; }
       if (!alive.current || lifetime.current.signal.aborted) return; bypassGuard.current = true; stopAudio(); props.onDone();
     });
     endRequested.current = false;
@@ -651,7 +654,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   const elapsedSummary = duration(stats.milliseconds);
   const progress = stats.answers / Math.max(1, stats.answers + total(head.counts));
   let body: ReactNode;
-  if (summary && !pending) body = <section className="st-done" tabIndex={-1} aria-label="Session finished"><div className="st-hero">{stats.cards > 0 ? <><h1>{stats.cards}</h1><p>cards in {elapsedSummary}</p></> : <><h1 className="st-finished-title">Finished for now</h1><p>Nothing is left to study here.</p></>}</div>
+  if (summary && !pending) body = <section className="st-done" tabIndex={-1} aria-label="Session finished"><div className="st-hero">{stats.cards > 0 ? <><h1>{stats.cards}</h1><p>{stats.cards === 1 ? "card" : "cards"} in {elapsedSummary}</p></> : <><h1 className="st-finished-title">Finished for now</h1><p>Nothing is left to study here.</p></>}</div>
     <div className="st-row">{(head.state.kind !== "finished" || head.state.more_ready) && <StudyButton secondary disabled={working || refreshing} onClick={() => { setSummary(false); void refresh(); focusCard(); }}>Keep going</StudyButton>}<StudyButton disabled={working} onClick={() => void done()}>{stats.answers === 0 ? "Back to decks" : "Done"}</StudyButton></div>
     {head.undo && <StudyButton plain disabled={working || refreshing} title={`Undo ${head.undo.name}`} onClick={() => history("undo")}>{/answer/i.test(head.undo.name) ? "Undo last answer" : `Undo ${head.undo.name}`}</StudyButton>}
     {recoveryMessage && <p className="outcome" role="status">{recoveryMessage} {(message || previousAction) && retryOperation && <StudyButton plain onClick={() => void retryOperation()}>Try again</StudyButton>}{settingsRecovery && <StudyButton secondary disabled={refreshing} onClick={() => void refresh()}>Refresh</StudyButton>}</p>}

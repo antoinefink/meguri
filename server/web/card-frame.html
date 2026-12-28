@@ -148,6 +148,19 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCDataChannel', 'RTCIceGatherer', 'RTCIceTransport', 'RTCDtlsTransport']) {
     Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
   }
+  // A nested document would have its own unpatched WebRTC. Cards may not hold
+  // one, and scripts may not add one, including inside a shadow root.
+  const nested = 'iframe,frame,object,embed';
+  const watch = root => new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) {
+      if (node.nodeType !== 1) continue;
+      if (node.matches(nested)) { node.remove(); continue; }
+      for (const inner of node.querySelectorAll(nested)) inner.remove();
+    }
+  }).observe(root, { childList: true, subtree: true });
+  watch(document);
+  const attachShadow = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (init) { const root = attachShadow.call(this, init); watch(root); return root; };
   const listen = EventTarget.prototype.addEventListener;
   const add = (target, type, fn, options) => listen.call(target, type, fn, options);
   const makeURL = URL.createObjectURL.bind(URL), revokeURL = URL.revokeObjectURL.bind(URL);

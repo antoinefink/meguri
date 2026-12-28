@@ -106,6 +106,7 @@ export function errorMessage(error: ApiError, claim = false): string {
     storage_unavailable: "Storage is unavailable. The result is not confirmed. Contact the operator before trying again.",
     admission_closed: "This server is not accepting account changes. Contact the operator.",
     busy: "The collection is busy syncing. Wait for sync to finish, then try this action again.",
+    collection_busy: "The collection is busy syncing. Wait for sync to finish, then try this action again.",
     invalid_request: "The request could not be read. Reload the page before submitting again.",
     unsupported_content_type: "This page and server are incompatible. Reload or contact the operator.",
     request_too_large: "The request is too large. Check the field lengths.",
