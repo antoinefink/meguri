@@ -368,6 +368,9 @@ code#typeans { font-variant-ligatures: none; white-space: pre-wrap; }
       if (firstRender) {
         extraInstalled = true;
         appearance(message.dark, message.zoom);
+        // This document has no body scripts of its own. A proxy can add some
+        // (Cloudflare analytics): never run them again as if a card had them.
+        for (const added of document.body.querySelectorAll('script')) added.remove();
         // Element innerHTML keeps scripts inert until the explicit walk below.
         const extra = document.createElement('div');
         extra.innerHTML = rewrite(message.review_extra ?? '');

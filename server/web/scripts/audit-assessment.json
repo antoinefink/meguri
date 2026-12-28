@@ -45,8 +45,8 @@
         "sha256": "793118f2c4b41d07e802a9d465a3eb7424d68add574e1bf7695580e539e15ab9"
       },
       "card-frame.html": {
-        "bytes": 38792,
-        "sha256": "c4887fcf6130277ea4a401b94de50a8cd4a52e08ef6a5923e835cd4677c9ac41"
+        "bytes": 39035,
+        "sha256": "22f2b6881c4d500b3a7c55fc05f6642ce334adaf6660660d6b1f0236b8e32ea5"
       },
       "index.html": {
         "bytes": 582,
@@ -267,8 +267,8 @@
         "sha256": "2a83f1b549e33396fea0b54974b75a84f13b3b8145ea6498c1dd4bb74916aec9"
       },
       "src/study-frame.tsx": {
-        "bytes": 8607,
-        "sha256": "98aec7374a813c4aa7c4a5a330003fd27f2f0686651d8f4620c1e86363d33846"
+        "bytes": 8837,
+        "sha256": "7f50ffd02d2c74d9f9e542a09608c40fa11d197d68c4ac6fae4e678d02b1c35b"
       },
       "src/study-levels.ts": {
         "bytes": 672,
@@ -279,8 +279,8 @@
         "sha256": "ace32a53e4012850205de29ce24ddfe23fdf64c2ef77a5d13797071e0c833e33"
       },
       "src/study-review.tsx": {
-        "bytes": 71569,
-        "sha256": "ecba8eea8e5ab285c881124d039b535c193f30bac994006df98f1944a950fe3b"
+        "bytes": 72692,
+        "sha256": "579837f85347f6234f2522d2a60cc74905d940427a6543343927cbda6c5ca08a"
       },
       "src/study-settings.tsx": {
         "bytes": 6364,
@@ -375,16 +375,16 @@
         "sha256": "e13c7fbf455a6610ccfc171c848a127a7eeef22bfbee59dc9d6a10467d9f5968"
       },
       "tests/browser/study-frame.spec.ts": {
-        "bytes": 48192,
-        "sha256": "03cb1762a605145fc8211ac33a42eddf145bc289120cd9bb24df5193b7d80bd3"
+        "bytes": 49566,
+        "sha256": "cedee5d65a12e68d8c3072e72c3178a2146aa307e92eb5c8ec95dd25e2fde69a"
       },
       "tests/browser/study-real.spec.ts": {
         "bytes": 31583,
         "sha256": "bfd50acf7ce20e7a1c2ff8469a57cd0b26768c483cd3590e5bfc0a92073fbbfa"
       },
       "tests/browser/study.spec.ts": {
-        "bytes": 134849,
-        "sha256": "8b72b7b20709536441a36c240f91b65b15604fc8d0052d1b6599937f872c2f3d"
+        "bytes": 142114,
+        "sha256": "0363c96ef59049e06db6159dce2d9b3bf2fb90eebc88510185c7129ae916b4dc"
       },
       "tests/card-libraries.test.ts": {
         "bytes": 4999,

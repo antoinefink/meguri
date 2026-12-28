@@ -27,7 +27,7 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   const [summary, setSummary] = useState(false), [layer, setLayer] = useState<Layer>(null), [menu, setMenu] = useState(false), [leech, setLeech] = useState<Leech | null>(null), [leechOpen, openLeech] = useState(false);
   const [message, setMessage] = useState(""), [announcement, setAnnouncement] = useState(""), [info, setInfo] = useState<CardInfo | null>(null), [infoId, setInfoId] = useState<string | null>(null), [previous, setPrevious] = useState<string | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null), [editorOpening, setEditorOpening] = useState(false), [due, setDue] = useState(""), [restorePosition, setRestorePosition] = useState(true), [resetCounts, setResetCounts] = useState(false);
-  const [link, setLink] = useState(""), [frameFailed, setFrameFailed] = useState(false), [audioBlocked, setAudioBlocked] = useState(false), [playing, setPlaying] = useState(false);
+  const [link, setLink] = useState(""), [frameFailed, setFrameFailed] = useState(false), [framePlain, setFramePlain] = useState(false), [audioBlocked, setAudioBlocked] = useState(false), [playing, setPlaying] = useState(false);
   const [local] = useState(() => readBrowserSettings(me.id)), [synced, setSynced] = useState<SyncedSettings | null>(null), [dark, setDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
   const [announcementSerial, setAnnouncementSerial] = useState(0);
   const [identityReady, setIdentityReady] = useState(true), [identityError, setIdentityError] = useState("");
@@ -202,7 +202,9 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     } finally { clearTimeout(timeout); if (attempt === sent.current) retryingAnswer.current = false; }
   }
   function finishAnswer(waiting: Pending, result: Answered) {
-    operationRetry.current = null;
+    // A menu opened during the save could only pause. The reply's next card is
+    // no change to warn about.
+    operationRetry.current = null; actionTarget.current = null;
     pendingRef.current = null; setPending(null); current.current.pending = null; setFailed(false); retryingAnswer.current = false;
     if (result.session_id) {
       setSessionId(result.session_id); current.current.sessionId = result.session_id;
@@ -611,6 +613,11 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   useLayoutEffect(() => {
     if (menu) { menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }
   }, [menu]);
+  // While an answer is saved, More is only there to pause a clip that goes on.
+  // Its card can change with the reply, so it closes then.
+  useEffect(() => { if (!pending && menu) { actionTarget.current = null; setMenu(false); menuButton.current?.focus(); } }, [pending]);
+  // The clip can also end by itself, which leaves nothing in it to choose.
+  useEffect(() => { if (pending && !playing && menu) { setMenu(false); focusCard(); } }, [playing]);
   // The trusted text fallback acknowledges only after that side is committed.
   useLayoutEffect(() => { if (frameFailed) markShown(); }, [frameFailed, showing, side]);
   useEffect(() => {
@@ -629,7 +636,11 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : event.key === "ArrowDown" ? (index + 1) % buttons.length : event.key === "ArrowUp" ? (index + buttons.length - 1) % buttons.length : -1;
     if (next >= 0) { event.preventDefault(); buttons[next]?.focus(); }
   }
-  const menuItem = (label: string, key: string, run: () => void, off = false, danger = false) => <button role="menuitem" key={label} disabled={off || !!pending || working} className={danger ? "red" : ""} onClick={() => { setMenu(false); menuButton.current?.focus(); run(); }}><span>{label}</span>{key && <kbd className="st-hint">{key}</kbd>}</button>;
+  // The card's own play buttons are enough. Offer one here only when the shown
+  // side has none: hidden by the setting, or replaced by the card's text.
+  const cardPlays = !frameFailed && !framePlain && !!card && (side === "question" ? card.question_html : card.answer_html).includes(" data-audio-index=");
+  const pauseAudio = () => { actionTarget.current = null; audio.current?.pause(); setPlaying(false); };
+  const menuItem = (label: string, key: string, run: () => void, off = false, danger = false, whileSaving = false) => <button role="menuitem" key={label} disabled={off || (!!pending && !whileSaving) || working} className={danger ? "red" : ""} onClick={() => { setMenu(false); menuButton.current?.focus(); run(); }}><span>{label}</span>{key && <kbd className="st-hint">{key}</kbd>}</button>;
   const closeLayer = () => { if (!working) {
     operationRetry.current = null; actionTarget.current = null; infoTarget.current = null; lastFlag.current = false;
     setLayer(signInRequired.current ? "signedout" : null);
@@ -663,15 +674,15 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
     <header className="st-rbar"><StudyButton plain title="Decks" aria-label="Decks" onClick={finish}><StudyIcon name="back" /><span className="st-label">Decks</span></StudyButton><StudyButton plain disabled={!head.undo || !!pending || working || refreshing || !!editor || !!layer} title={head.undo ? `Undo ${head.undo.name}` : "Nothing to undo"} aria-label="Undo" onClick={() => history("undo")}><StudyIcon name="undo" /><span className="st-label">Undo</span></StudyButton><span className="st-spacer" />
       {leech && <StudyButton plain className="st-leech" ref={leechButton} title="Leech" aria-label="Leech" aria-expanded={leechOpen} onClick={() => openLeech(!leechOpen)}><StudyIcon name="leech" /></StudyButton>}
       <StudyButton plain disabled={!card || !!pending || working || !!editor || editorOpening || !!layer} onClick={() => void edit()}>Edit note</StudyButton>
-      <StudyButton plain ref={menuButton} aria-label="More" title="More" disabled={!card || !!pending || working || !!editor || !!layer} aria-haspopup="menu" aria-expanded={menu} onClick={() => { if (menu) { actionTarget.current = null; setMenu(false); } else openMenu(); }}><StudyIcon name="more" /></StudyButton>
+      <StudyButton plain ref={menuButton} aria-label="More" title="More" disabled={!card || (!!pending && !playing && !menu) || working || !!editor || !!layer} aria-haspopup="menu" aria-expanded={menu} onClick={() => { if (menu) { actionTarget.current = null; setMenu(false); } else openMenu(); }}><StudyIcon name="more" /></StudyButton>
     </header>
     <div className={`st-rbody ${editor ? "editing" : ""}`}>
       <div className="st-scroller" ref={region} role="region" tabIndex={-1} aria-label={side === "question" ? "Question" : "Answer"}>
         {card ? <>
           <div className="st-marks" aria-label={[card.flag ? `Flag ${card.flag}` : "", card.marked ? "Marked" : ""].filter(Boolean).join(", ") || undefined}>{card.flag > 0 && <span className={`st-f${card.flag}`}><StudyIcon name="flag" /></span>}{card.marked && <StudyIcon name="mark" />}</div>
           {frameFailed ? <div className="st-card-fallback"><p className="muted">This card could not be displayed. Its text is shown below.</p><p>{plainText(side === "question" ? card.question_html : card.answer_html)}</p></div>
-            : <StudyFrame card={card} showing={showing} side={side} zoom={local.zoom / 100} dark={dark} media={media} onMessage={event => frameMessage(event, card.render_key, showing)} onFailure={() => { if (current.current.showing === showing) setFrameFailed(true); }} />}
-          {((audioBlocked || synced?.show_play_buttons) && card.audio[side].length > 0) && <div className="st-audio"><StudyButton secondary aria-label="Play audio" title="Play audio" disabled={card.audio[side].every(item => item.media_name === null)} onClick={() => void playAudio()}><StudyIcon name="play" />Play audio</StudyButton>{playing && <StudyButton plain onClick={() => { audio.current?.pause(); setPlaying(false); }}>Pause audio</StudyButton>}{card.audio[side].filter(item => item.media_name === null).map(item => <span className="muted" key={item.index}>Sound not found</span>)}</div>}
+            : <StudyFrame card={card} showing={showing} side={side} zoom={local.zoom / 100} dark={dark} media={media} onMessage={event => frameMessage(event, card.render_key, showing)} onFailure={() => { if (current.current.showing === showing) setFrameFailed(true); }} onPlain={setFramePlain} />}
+          {((audioBlocked || synced?.show_play_buttons) && card.audio[side].length > 0) && <div className="st-audio">{!cardPlays && card.audio[side].some(item => item.media_name !== null) && <StudyButton secondary onClick={() => void playAudio()}><StudyIcon name="play" />Play audio</StudyButton>}{card.audio[side].filter(item => item.media_name === null).map(item => <span className="muted" key={item.index}>Sound not found</span>)}</div>}
         </> : head.state.kind === "waiting" ? <section className="st-wait"><h1>Waiting for learning</h1><p>Your next learning card is ready at {clockTime(head.state.ready_at)}.</p><p className="muted">It appears here on its own. You can also stop now and come back later.</p><div className="st-row"><StudyButton secondary disabled={!!pending || working} onClick={finish}>Finish for now</StudyButton><StudyButton disabled={!!pending || refreshing || working} onClick={() => void refresh(true)}>Study it now</StudyButton></div></section> : <StudyLoading />}
       </div>
       {(editorOpening || editor) && <aside className="st-editor" aria-label="Edit note">{!editor ? <StudyLoading /> : <form id="study-edit" className="st-stack" onSubmit={event => { event.preventDefault(); void saveEditor(); }}>
@@ -689,10 +700,10 @@ export function StudyReview(props: StudyProps & { started: Started; onSession: (
   return <div className="st-review-root">{identityReady ? body : <section className="st-stack" aria-label="Checking account"><p>{identityError || "Checking your account…"}</p>{identityError && <StudyButton onClick={() => void revalidateIdentity()}>Try again</StudyButton>}</section>}<p key={announcementSerial} className="sr-only" role="status" aria-live="polite">{identityReady ? announcement : ""}</p>
     {identityReady && !signInRequired.current && <>{menu && target && <div className="st-menu" ref={menuRef} role="menu" aria-label="More" onKeyDown={menuKeys}>
       {menuItem("Edit note", "E", () => void edit(target))}{menuItem(target.marked ? "Unmark note" : "Mark note", "*", () => action({ kind: "mark", note_id: target.note_id, marked: !target.marked }))}<hr />
-      <div className="st-flags" role="group" aria-label="Flag">{Array.from({ length: 8 }, (_, i) => <button key={i} role="menuitemradio" aria-label={i === 0 ? "Remove flag" : `Flag ${i}`} aria-checked={target.flag === i} className={`st-f${i}`} onClick={() => action({ kind: "flag", card_id: target.card_id, flag: target.flag === i ? 0 : i as StudyCard["flag"] })}>{i === 0 ? "×" : <StudyIcon name="flag" />}</button>)}</div><hr />
+      <div className="st-flags" role="group" aria-label="Flag">{Array.from({ length: 8 }, (_, i) => <button key={i} role="menuitemradio" disabled={!!pending || working} aria-label={i === 0 ? "Remove flag" : `Flag ${i}`} aria-checked={target.flag === i} className={`st-f${i}`} onClick={() => action({ kind: "flag", card_id: target.card_id, flag: target.flag === i ? 0 : i as StudyCard["flag"] })}>{i === 0 ? "×" : <StudyIcon name="flag" />}</button>)}</div><hr />
       {menuItem("Bury card", "-", () => action({ kind: "bury_card", card_id: target.card_id }))}{target.note_card_count > 1 && menuItem("Bury note", "=", () => action({ kind: "bury_note", note_id: target.note_id }))}
       {menuItem("Suspend card", "@", () => action({ kind: "suspend_card", card_id: target.card_id }))}{target.note_card_count > 1 && menuItem("Suspend note", "!", () => action({ kind: "suspend_note", note_id: target.note_id }))}<hr />
-      {menuItem("Set due date", "D", () => openActionLayer("due", target))}{menuItem("Forget card", "G", () => openActionLayer("forget", target))}{menuItem("Card info", "I", () => void openInfo(target.card_id))}{menuItem("Previous card info", "P", () => void openInfo(previous), !previous)}{menuItem("Replay audio", "R", () => void playAudio(), !target.audio[side].length)}<hr />
+      {menuItem("Set due date", "D", () => openActionLayer("due", target))}{menuItem("Forget card", "G", () => openActionLayer("forget", target))}{menuItem("Card info", "I", () => void openInfo(target.card_id))}{menuItem("Previous card info", "P", () => void openInfo(previous), !previous)}{menuItem("Replay audio", "R", () => { actionTarget.current = null; void playAudio(); }, !target.audio[side].length)}{playing && menuItem("Pause audio", "5", pauseAudio, false, false, true)}<hr />
       {menuItem("Keyboard shortcuts", "?", () => setLayer("keys"))}<hr />{menuItem("Delete note", "", () => { if (target.note_card_count > 1) openActionLayer("delete", target); else action({ kind: "delete_note", note_id: target.note_id, note_revision: target.note_revision, note_card_count: target.note_card_count }); }, false, true)}
     </div>}
     {leechOpen && leech && <section className="st-menu st-leech-pop st-stack" aria-label="Leech details"><h2>Leech</h2><p className="st-leech-question">{leech.question}</p><p className="muted st-small">Previous card · forgotten {leech.lapses} times</p><p>{leech.suspended ? "Tagged “leech” and suspended until you unsuspend it." : "Tagged “leech” so you can rework it later."}</p><StudyButton secondary disabled={dirty || working} onClick={() => { if (dirty || mutation.current) return; const path = `/browse?card_id=${encodeURIComponent(leech.card_id)}`; if (pendingRef.current) { setLayer("leave"); return; } bypassGuard.current = true; stopAudio(); props.go(path); }}>Show in Browse</StudyButton></section>}
