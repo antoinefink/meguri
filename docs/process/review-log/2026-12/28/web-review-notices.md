@@ -37,6 +37,11 @@ the review screen, and a test covers it. Accepted: a template that hides its own
 play button with styles gets no other one; Replay audio stays in the menu. The
 changed files hold synthetic data only.
 
+The pull request review found two more cases, both fixed with tests. A frame that
+started over after showing text left both play buttons visible. A clip that goes
+on while an answer is saved could not be paused by touch: More now opens then,
+with only Pause audio enabled, and closes when the reply arrives.
+
 ## Verification
 
 - A test adds scripts to the frame document as the proxy does. It and the test of

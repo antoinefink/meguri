@@ -1436,6 +1436,28 @@ test("a card with its own play button gets no second one, and the menu pauses", 
   await expect(page.getByRole("menuitem", { name: "Replay audio R", exact: true })).toBeEnabled();
   await expect(page.getByRole("menuitem", { name: /^Pause audio/ })).toHaveCount(0);
 });
+test("a playing clip can be paused from the menu while an answer is saved", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!), held = gate(); state.settings.interrupt_audio = false; state.answerGate = held.promise;
+  state.head = head([audible("1"), card("2")]); await mockAudio(page); await start(page);
+  await expect.poll(() => page.evaluate(() => window.__studyAudio.played)).toEqual(["q1-first"]);
+  await reveal(page); await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  await expect(question(page, "2")).toBeVisible();
+  const more = page.getByRole("button", { name: "More", exact: true }); await more.click();
+  for (const name of [/^Edit note/, /^Bury card/, /^Delete note/]) await expect(page.getByRole("menuitem", { name })).toBeDisabled();
+  await expect(page.getByRole("menuitemradio", { name: "Flag 1", exact: true })).toBeDisabled();
+  await page.getByRole("menuitem", { name: "Pause audio 5", exact: true }).click();
+  expect(await page.evaluate(() => window.__studyAudio.players[0]!.paused)).toBe(true);
+  await expect(more).toBeDisabled(); held.release();
+  await expect(more).toBeEnabled(); await expect(page.getByRole("menu", { name: "More", exact: true })).toHaveCount(0);
+});
+test("a menu opened while an answer is saved closes with the reply", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!), held = gate(); state.settings.interrupt_audio = false; state.answerGate = held.promise;
+  state.head = head([audible("1"), card("2")]); await mockAudio(page); await start(page);
+  await expect.poll(() => page.evaluate(() => window.__studyAudio.played)).toEqual(["q1-first"]);
+  await reveal(page); await page.getByRole("button", { name: "Good, 15d", exact: true }).click(); await expect(question(page, "2")).toBeVisible();
+  await page.getByRole("button", { name: "More", exact: true }).click(); const menu = page.getByRole("menu", { name: "More", exact: true });
+  await expect(menu).toBeVisible(); held.release(); await expect(menu).toHaveCount(0);
+});
 test("blocked autoplay offers a play button when the card's are hidden", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); state.settings.show_play_buttons = false; state.head = head([audible("1")]);
   await mockAudio(page);
@@ -1470,6 +1492,10 @@ test("a card reduced to its text keeps a play button outside it", async ({ page,
   await expect(page.getByText("This card could not be displayed normally. Showing its text.", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Play audio", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.__studyAudio.played)).toEqual(["q1-first"]);
+  // The identity check on return starts the frame over, which now works.
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.frameLocator("iframe").getByLabel("Play audio")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Play audio", exact: true })).toHaveCount(0);
 });
 test("card audio really plays under the page policy", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); state.head = head([audible("1"), card("2")]);

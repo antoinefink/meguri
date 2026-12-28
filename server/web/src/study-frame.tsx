@@ -16,8 +16,9 @@ export interface StudyFrameProps {
   media: (name: string) => Promise<Blob>;
   onMessage: (message: FromFrame) => void;
   onFailure: () => void;
-  /** The frame now shows the card's text only, without its controls. */
-  onPlain: () => void;
+  /** Whether the frame shows the card's text only, without its controls.
+   * Reported again whenever the frame starts over. */
+  onPlain: (plain: boolean) => void;
 }
 const route = "/study/card-frame";
 /** Decoding a large image on a phone can take several hundred milliseconds.
@@ -47,7 +48,7 @@ export function StudyFrame(props: StudyFrameProps) {
     const bytes = new TextEncoder().encode(props.card.question_html + props.card.answer_html + props.card.css
       + (props.card.review_extra ?? "") + (props.card.typed_correct ?? "") + (props.card.typed_font ?? "")).length;
     let fallback = bytes > 1024 * 1024;
-    setPlain(fallback); setUnreadable(false); setRemote(false);
+    setPlain(fallback); setUnreadable(false); setRemote(false); latest.current.onPlain(fallback);
     if (fallback) latest.current.onFailure();
     function current() { return !stopped && latest.current.showing === props.showing && latest.current.card.card_id === props.card.card_id && latest.current.card.render_key === props.card.render_key; }
     function clearTimer() { if (timer !== undefined) clearTimeout(timer); timer = undefined; }
@@ -56,7 +57,7 @@ export function StudyFrame(props: StudyFrameProps) {
       if (!current()) return;
       discard(); failures++;
       if (fallback) { setUnreadable(true); latest.current.onFailure(); return; }
-      if (failures >= 2) { fallback = true; cache.clear(); setPlain(true); latest.current.onPlain(); }
+      if (failures >= 2) { fallback = true; cache.clear(); setPlain(true); latest.current.onPlain(true); }
       navigate();
     }
     function navigate() {
