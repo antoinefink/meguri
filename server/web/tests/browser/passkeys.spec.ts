@@ -5,6 +5,7 @@ import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { accountPassword, authenticator, Backend, claimToken, consentRequest } from "./passkey-backend";
+import { openAccountMenu } from "./navigation";
 
 const claims = { setup: "/api/setup", invite: "/api/invitations/claim", reset: "/api/resets/claim" };
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -713,7 +714,7 @@ test("narrow screens and large text keep every control reachable", async ({ page
     // At phone width Copy sits beside its field like the rows above; narrower screens give the code the whole line.
     const field = (await code.boundingBox())!, copy = (await button(page, "Copy Sign-in code").boundingBox())!;
     if (width === 390) expect(copy.y).toBeCloseTo(field.y, 0);
-    await button(page, "Sign out").click();
+    await openAccountMenu(page); await button(page, "Sign out").click();
     await page.goto(`/invite#token=${claimToken}`); await expect(button(page, "Create passkey")).toBeVisible();
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     await audit(page, `narrow-invite-${width}`);

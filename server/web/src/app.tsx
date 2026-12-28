@@ -18,6 +18,7 @@ import { Study } from "./study";
 import { Connection } from "./connection";
 import { Consent } from "./consent";
 import { Security } from "./security";
+import { MobileNavigation, useNarrowScreen } from "./mobile-navigation";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Outcome, Sidebar, SidebarContent, SidebarGroup, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui";
 import type { OutcomeValue } from "./ui";
 import pomegranate from "./favicon-64.png";
@@ -33,7 +34,7 @@ function Brand({ auth = false, href = "/collection", onClick }: { auth?: boolean
     : <a className="brand" href={href} onClick={onClick}>{content}</a>;
 }
 
-// Original decorative identity and sign-out drawings; no account menu.
+// Original decorative identity and sign-out drawings.
 function IdentityIcon() {
   return <svg className="identity-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true" focusable="false">
     <circle cx="12" cy="8" r="3.5" /><path d="M5 21v-2a7 7 0 0 1 14 0v2" />
@@ -52,6 +53,7 @@ function NavigationIcon({ path }: { path: string }) {
     : path === "/collection" ? <><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0" /></>
     : path === "/browse" ? <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 3v18M12 8h6m-6 4h6m-6 4h6" /></>
     : path === "/settings" ? <><circle cx="8" cy="9" r="4" /><path d="m11 12 8 8m-3-3 3-3m-6 0 3-3" /></>
+    : path === "/backup-storage" ? <><path d="M4 4h16v5H4zM6 9v11h12V9" /><path d="M12 12v5m-2-2 2 2 2-2" /></>
     : <><circle cx="8" cy="7" r="3" /><path d="M2 20v-3a6 6 0 0 1 12 0v3m2-16a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5v2" /></>;
   return <svg className="navigation-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{drawing}</svg>;
 }
@@ -69,6 +71,7 @@ export function App() {
   const [signingOut, setSigningOut] = useState(false), logoutBusy = useRef(false);
   const [identityVisit, setIdentityVisit] = useState(0);
   const identityRequest = useRef<AbortController | null>(null);
+  const narrow = useNarrowScreen();
   const main = useRef<HTMLElement>(null), startup = useRef(false), alive = useRef(true);
   const navigationGuard = useRef<(() => boolean) | null>(null);
   const guardNavigation = useCallback((guard: (() => boolean) | null) => { navigationGuard.current = guard; }, []);
@@ -196,6 +199,18 @@ export function App() {
   else if (["/login", "/setup", "/invite", "/reset"].includes(page.path)) content = <CredentialsForm key={page.visit} apiKeys={apiKeys} mode={page.path.slice(1) as FormMode} setupDeployment={page.path === "/setup" ? deployment : undefined} token={page.token} clearToken={clearToken} onLogin={identity => { setMe(identity); go(homePath(identity), "Signed in.", true); }} onSuccess={message => { clearIdentity(); if (page.path === "/setup") setSetup(false); go("/login", message, true); }} support={support} link={link} />;
   else content = <p role="status">Opening account page…</p>;
   const links: [string, string][] = [...(me?.study === true ? [["/study", "Study"] as [string, string]] : []), ["/collection", "Collection"], ["/browse", "Browse"], ["/connection", "Connection"], ["/settings", "Security"], ...(me?.role === "admin" ? [["/accounts", "Accounts"] as [string, string]] : [])];
+  const administrationLinks: [string, string][] = me?.role === "admin" ? [["/backup-storage", "Backup storage"]] : [];
+  const currentPage = (path: string) => page.path === path || path === "/study" && page.path.startsWith("/study/");
+  const navigationItem = ([path, label]: [string, string]) => <SidebarMenuItem key={path}>
+    <SidebarMenuButton href={path} aria-current={currentPage(path) ? "page" : undefined} onClick={event => intercept(event, path)}>
+      <NavigationIcon path={path} /><span>{label}</span>
+    </SidebarMenuButton>
+  </SidebarMenuItem>;
+  // Narrow screens keep the everyday pages in the bar and the rest in the account menu.
+  const tabPaths = [accountHomePath, "/browse"];
+  const tabs = links.filter(([path]) => tabPaths.includes(path));
+  const menuPages = links.filter(([path]) => !tabPaths.includes(path) && path !== "/accounts");
+  const menuAdministration = [...links.filter(([path]) => path === "/accounts"), ...administrationLinks];
   const accountIdentity = me && <>
     <IdentityIcon />
     <div className="footer-identity">
@@ -209,25 +224,19 @@ export function App() {
   </>;
   return <div className={reviewPage ? "study-layout" : accountShell ? "account-layout" : "auth-layout"}>
     <a className="skip-link" href="#main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>Skip to content</a>
-    {accountShell && <Sidebar>
-      <SidebarHeader><Brand href={accountHomePath} onClick={event => intercept(event, accountHomePath)} />
-        <div className="sidebar-footer mobile-account" role="group" aria-label="Signed-in account">{accountIdentity}</div>
-      </SidebarHeader>
+    {accountShell && narrow && <MobileNavigation username={me.username} visit={page.visit}
+      brand={<Brand href={accountHomePath} onClick={event => intercept(event, accountHomePath)} />}
+      tabs={tabs.map(navigationItem)} pages={menuPages.map(navigationItem)}
+      administration={menuAdministration.length > 0 && menuAdministration.map(navigationItem)}
+      pageInMenu={[...menuPages, ...menuAdministration].some(([path]) => currentPage(path))}
+      signingOut={signingOut} signOutIcon={<SignOutIcon />} onSignOut={() => void logout()} />}
+    {accountShell && !narrow && <Sidebar>
+      <SidebarHeader><Brand href={accountHomePath} onClick={event => intercept(event, accountHomePath)} /></SidebarHeader>
       <SidebarContent>
-        <SidebarGroup aria-label="Account"><SidebarMenu>
-          {links.map(([path, label]) => <SidebarMenuItem key={path}>
-            <SidebarMenuButton href={path} aria-current={(page.path === path || path === "/study" && page.path.startsWith("/study/")) ? "page" : undefined} onClick={event => intercept(event, path)}>
-              <NavigationIcon path={path} /><span>{label}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>)}
-        </SidebarMenu></SidebarGroup>
-        {me?.role === "admin" && <SidebarGroup aria-label="Administration"><SidebarMenu><SidebarMenuItem>
-          <SidebarMenuButton href="/backup-storage" aria-current={page.path === "/backup-storage" ? "page" : undefined} onClick={event => intercept(event, "/backup-storage")}>
-            <NavigationIcon path="/collection" /><span>Backup storage</span>
-          </SidebarMenuButton>
-        </SidebarMenuItem></SidebarMenu></SidebarGroup>}
+        <SidebarGroup aria-label="Account"><SidebarMenu>{links.map(navigationItem)}</SidebarMenu></SidebarGroup>
+        {administrationLinks.length > 0 && <SidebarGroup aria-label="Administration"><SidebarMenu>{administrationLinks.map(navigationItem)}</SidebarMenu></SidebarGroup>}
       </SidebarContent>
-      <div className="sidebar-footer desktop-account" role="group" aria-label="Signed-in account">{accountIdentity}</div>
+      <div className="sidebar-footer" role="group" aria-label="Signed-in account">{accountIdentity}</div>
     </Sidebar>}
     <SidebarInset id="main" ref={main} tabIndex={-1}>
       {!accountShell && !reviewPage && <Brand auth />}

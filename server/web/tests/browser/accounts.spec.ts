@@ -5,6 +5,7 @@ import { test, expect } from "@playwright/test";
 import type { Locator, Page, Response } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { storageValue } from "../../src/storage";
+import { accountMenu, expectCurrentPage, narrow, openAccountMenu, openPage } from "./navigation";
 const fixture: { setup_token: string } = JSON.parse(readFileSync("/fixture/fixture.json", "utf8"));
 const initialPassword = " Synthetic initial password ";
 const replacedPassword = "é".repeat(6);
@@ -82,9 +83,79 @@ async function brand(page: Page) {
   expect(response.ok()).toBe(true);
   expect(await response.body()).toEqual(readFileSync("src/favicon-64.png"));
 }
-async function accountShell(page: Page, username: string, admin: boolean) {
+// W3 on narrow screens: one bar with the everyday pages, and the rest in the account menu.
+async function mobileShell(page: Page, username: string, admin: boolean) {
   await brand(page);
-  const mobile = page.viewportSize()!.width <= 768;
+  const bar = page.locator('[data-slot="sidebar"]'), trigger = accountMenu(page), tabs = page.getByRole("navigation", { name: "Account", exact: true });
+  const panel = page.getByRole("group", { name: "Signed-in account", exact: true });
+  const brandLink = page.getByRole("link", { name: "Meguri", exact: true });
+  const tabNames = ["Study", "Browse"], pageNames = ["Collection", "Connection", "Security"], adminNames = admin ? ["Accounts", "Backup storage"] : [];
+  await expect(tabs.getByRole("link")).toHaveText(tabNames);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(panel).toHaveCount(0);
+  for (const name of [...pageNames, "Accounts", "Backup storage"]) await expect(bar.getByRole("link", { name, exact: true })).toHaveCount(0);
+  await expect(bar.getByRole("button", { name: "Sign out", exact: true })).toHaveCount(0);
+  // One row: the bar must never grow back into a block of links.
+  expect((await bar.boundingBox())!.height).toBeLessThanOrEqual(60);
+  const tabLinks = await tabs.getByRole("link").all();
+  const barControls = [brandLink, ...tabLinks, trigger];
+  const centers: number[] = [];
+  for (const control of barControls) {
+    const target = (await control.boundingBox())!;
+    expect(target.width).toBeGreaterThanOrEqual(44); expect(target.height).toBeGreaterThanOrEqual(44);
+    centers.push(target.y + target.height / 2);
+  }
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
+  for (const link of tabLinks) {
+    await expect(link.locator("svg")).toBeHidden();
+    const current = await link.getAttribute("aria-current") === "page";
+    await expect(link).toHaveCSS("border-bottom-color", current ? "rgb(32, 32, 32)" : "rgba(0, 0, 0, 0)");
+    await expect(link).toHaveCSS("font-weight", current ? "650" : "400");
+  }
+  await page.getByRole("link", { name: "Skip to content", exact: true }).focus();
+  // The focused skip link lies over the bar, not under it.
+  expect(await page.locator(".skip-link").evaluate(element => {
+    const box = element.getBoundingClientRect();
+    return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === element;
+  })).toBe(true);
+  for (const control of barControls) {
+    await page.keyboard.press("Tab");
+    await expect(control).toBeFocused(); await expect(control).toHaveCSS("outline-style", "solid");
+  }
+  // The closed menu must never add a keyboard stop.
+  const firstMainControl = page.getByRole("main").locator('a[href], button:not(:disabled), input:not(:disabled)').first();
+  if (await firstMainControl.count()) { await page.keyboard.press("Tab"); await expect(firstMainControl).toBeFocused(); }
+  await trigger.focus(); await page.keyboard.press("Enter");
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.getByText(username, { exact: true })).toBeVisible();
+  await expect(panel.getByRole("navigation", { name: "Your account", exact: true }).getByRole("link")).toHaveText(pageNames);
+  await expect(panel.getByRole("navigation", { name: "Administration", exact: true })).toHaveCount(admin ? 1 : 0);
+  await expect(panel.getByRole("link")).toHaveText([...pageNames, ...adminNames]);
+  const signOut = panel.getByRole("button", { name: "Sign out", exact: true });
+  await expect(signOut).toBeEnabled();
+  for (const control of [...await panel.getByRole("link").all(), signOut]) {
+    await page.keyboard.press("Tab");
+    await expect(control).toBeFocused(); await expect(control).toHaveCSS("outline-style", "solid");
+    await expect(control.locator('svg[aria-hidden="true"][focusable="false"]')).toBeVisible();
+    const target = (await control.boundingBox())!;
+    expect(target.width).toBeGreaterThanOrEqual(44); expect(target.height).toBeGreaterThanOrEqual(44);
+  }
+  const box = (await panel.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  expect(await panel.evaluate(element => [element, ...element.querySelectorAll<HTMLElement>("p, a, button")]
+    .every(child => child.scrollWidth <= child.clientWidth))).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused(); await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await trigger.click(); await expect(signOut).toBeVisible();
+  await page.getByRole("main").getByRole("heading", { level: 1 }).click({ position: { x: 2, y: 2 } });
+  await expect(trigger).toHaveAttribute("aria-expanded", "false"); await expect(panel).toHaveCount(0);
+  await page.getByRole("main").focus();
+}
+async function accountShell(page: Page, username: string, admin: boolean) {
+  if (narrow(page)) { await mobileShell(page, username, admin); return; }
+  await brand(page);
+  await expect(accountMenu(page)).toHaveCount(0);
   const navigation = page.getByRole("navigation", { name: "Account", exact: true });
   const names = admin ? ["Study", "Collection", "Browse", "Connection", "Security", "Accounts"] : ["Study", "Collection", "Browse", "Connection", "Security"];
   await expect(navigation.getByRole("link")).toHaveCount(names.length);
@@ -93,8 +164,7 @@ async function accountShell(page: Page, username: string, admin: boolean) {
     const link = navigation.getByRole("link", { name, exact: true });
     await expect(link).toBeVisible();
     await expect(link.locator('svg[aria-hidden="true"][focusable="false"]')).toHaveCount(1);
-    if (mobile) await expect(link.locator("svg")).toBeHidden();
-    else await expect(link.locator("svg")).toBeVisible();
+    await expect(link.locator("svg")).toBeVisible();
     const target = await link.boundingBox();
     expect(target?.width).toBeGreaterThanOrEqual(44);
     expect(target?.height).toBeGreaterThanOrEqual(44);
@@ -104,78 +174,27 @@ async function accountShell(page: Page, username: string, admin: boolean) {
     await expect(link).toBeFocused();
     await expect(link).toHaveCSS("outline-style", "solid");
   }
-  if (mobile) {
-    const brandTarget = await page.getByRole("link", { name: "Meguri", exact: true }).boundingBox();
-    expect(brandTarget?.height).toBeGreaterThanOrEqual(44);
-    const links = await navigation.getByRole("link").evaluateAll(elements => elements.map(element => {
-      const bounds = element.getBoundingClientRect();
-      const menu = element.closest("ul")!.getBoundingClientRect();
-      const label = element.querySelector("span")!.getBoundingClientRect();
-      const text = document.createRange();
-      text.selectNodeContents(element.querySelector("span")!);
-      return { left: bounds.left, right: bounds.right, top: bounds.top, width: bounds.width,
-        labelLines: text.getClientRects().length,
-        menuLeft: menu.left, menuRight: menu.right,
-        groupOffset: (label.left + label.right - bounds.left - bounds.right) / 2,
-        fits: label.left >= bounds.left && label.right <= bounds.right
-          && label.bottom <= bounds.bottom && element.scrollWidth <= element.clientWidth };
-    }));
-    const rowTops = [...new Set(links.map(link => link.top))];
-    expect(rowTops.length).toBeLessThanOrEqual(2);
-    for (const top of rowTops) {
-      const row = links.filter(link => link.top === top);
-      expect(row[0]!.left).toBeCloseTo(row[0]!.menuLeft, 0);
-      expect(row.at(-1)!.right).toBeCloseTo(row[0]!.menuRight, 0);
-      for (const [index, link] of row.entries()) {
-        expect(link.width).toBeCloseTo(row[0]!.width, 0);
-        expect(Math.abs(link.groupOffset)).toBeLessThanOrEqual(1);
-        expect(link.fits).toBe(true);
-        expect(link.labelLines).toBe(1);
-        expect(link.width).toBeGreaterThanOrEqual(44);
-        if (index) expect(link.left - row[index - 1]!.right).toBeGreaterThanOrEqual(0);
-      }
-    }
-    for (const link of await navigation.getByRole("link").all()) {
-      await expect(link).toHaveCSS("border-bottom-width", "2px");
-      if (await link.getAttribute("aria-current") === "page") {
-        await expect(link).toHaveCSS("border-bottom-color", "rgb(38, 38, 38)");
-        await expect(link).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-        await expect(link).toHaveCSS("font-weight", "650");
-      } else {
-        await expect(link).toHaveCSS("border-bottom-color", "rgba(0, 0, 0, 0)");
-      }
-    }
-  }
   const identity = page.getByRole("group", { name: "Signed-in account", exact: true });
   await expect(identity).toHaveCount(1);
   await expect(identity.getByText(username, { exact: true })).toBeVisible();
   await expect(identity.getByText(username, { exact: true })).toHaveAttribute("title", username);
   expect(await identity.ariaSnapshot()).toContain(username);
-  if (mobile || username === "root.admin") {
+  if (username === "root.admin") {
     expect(await identity.getByText(username, { exact: true }).evaluate(element => {
       const range = document.createRange();
       range.selectNodeContents(element);
       return new Set(Array.from(range.getClientRects(), rect => rect.top)).size;
     })).toBe(1);
   }
-  if (mobile) {
-    const name = identity.locator(".identity");
-    await expect(name).toHaveCSS("white-space", "nowrap");
-    await expect(name).toHaveCSS("overflow", "hidden");
-    await expect(name).toHaveCSS("text-overflow", "ellipsis");
-    if (username.length === 64) expect(await name.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
-  } else {
-    await expect(identity.locator(".identity")).toHaveCSS("white-space", "normal");
-    if (username.length === 64) expect(await identity.locator(".identity").evaluate(element => {
-      const text = document.createRange();
-      text.selectNodeContents(element);
-      return text.getClientRects().length;
-    })).toBeGreaterThan(1);
-  }
+  await expect(identity.locator(".identity")).toHaveCSS("white-space", "normal");
+  if (username.length === 64) expect(await identity.locator(".identity").evaluate(element => {
+    const text = document.createRange();
+    text.selectNodeContents(element);
+    return text.getClientRects().length;
+  })).toBeGreaterThan(1);
   await expect(identity.getByText(/^(Administrator|Member)$/)).toHaveCount(0);
   const silhouette = identity.locator(':scope > svg[aria-hidden="true"][focusable="false"]');
-  if (mobile) await expect(silhouette).toBeHidden();
-  else await expect(silhouette).toBeVisible();
+  await expect(silhouette).toBeVisible();
   const signOut = identity.getByRole("button", { name: "Sign out", exact: true });
   await expect(signOut).toBeVisible();
   await expect(signOut).toBeEnabled();
@@ -189,7 +208,6 @@ async function accountShell(page: Page, username: string, admin: boolean) {
   await page.keyboard.press("Tab");
   await expect(signOut).toBeFocused();
   await expect(signOut).toHaveCSS("outline-style", "solid");
-  // The hidden account presentation must never add a keyboard stop.
   await page.getByRole("link", { name: "Skip to content", exact: true }).focus();
   const brandLink = page.getByRole("link", { name: "Meguri", exact: true });
   await page.keyboard.press("Tab");
@@ -201,7 +219,7 @@ async function accountShell(page: Page, username: string, admin: boolean) {
   await expect(administration.getByRole("link")).toHaveCount(admin ? 1 : 0);
   await expect(page.getByRole("link", { name: "Backup storage", exact: true })).toHaveCount(admin ? 1 : 0);
   const rowLinks = [...await navigation.getByRole("link").all(), ...await backupStorage.all()];
-  for (const control of mobile ? [signOut, ...rowLinks] : [...rowLinks, signOut]) {
+  for (const control of [...rowLinks, signOut]) {
     await page.keyboard.press("Tab");
     await expect(control).toBeFocused();
   }
@@ -216,36 +234,14 @@ async function accountShell(page: Page, username: string, admin: boolean) {
     return [element, ...element.querySelectorAll<HTMLElement>("p, button, .footer-identity")].every(child => {
       const bounds = child.getBoundingClientRect();
       return bounds.left >= sidebar.left && bounds.right <= sidebar.right
-        && (child.scrollWidth <= child.clientWidth || (child.matches(".mobile-account .identity")
-          && getComputedStyle(child).textOverflow === "ellipsis" && getComputedStyle(child).overflow === "hidden"))
-        && child.scrollHeight <= child.clientHeight;
+        && child.scrollWidth <= child.clientWidth && child.scrollHeight <= child.clientHeight;
     });
   })).toBe(true);
-  if (mobile) {
-    await expect(identity.locator(".footer-identity")).toHaveCSS("text-align", "right");
-    const alignment = await identity.evaluate(element => {
-      const header = element.closest('[data-slot="sidebar-header"]')!.getBoundingClientRect();
-      const brand = element.parentElement!.querySelector(".brand")!.getBoundingClientRect();
-      const account = element.getBoundingClientRect();
-      const button = element.querySelector("button")!.getBoundingClientRect();
-      const nav = element.closest("aside")!.querySelector("nav")!.getBoundingClientRect();
-      return { brandLeft: brand.left - header.left, accountRight: header.right - account.right,
-        buttonRight: header.right - button.right, centers: (brand.top + brand.bottom - account.top - account.bottom) / 2,
-        rowGap: nav.top - header.bottom };
-    });
-    expect(alignment.brandLeft).toBeCloseTo(0, 0);
-    expect(alignment.accountRight).toBeCloseTo(0, 0);
-    expect(alignment.buttonRight).toBeCloseTo(0, 0);
-    expect(Math.abs(alignment.centers)).toBeLessThanOrEqual(1);
-    expect(alignment.rowGap).toBeGreaterThanOrEqual(0);
-    expect(alignment.rowGap).toBeLessThanOrEqual(8);
-  } else {
-    const footer = await identity.boundingBox();
-    const sidebar = await page.locator('[data-slot="sidebar"]').boundingBox();
-    const bottom = sidebar!.y + sidebar!.height;
-    expect(bottom).toBe(page.viewportSize()!.height);
-    expect(bottom - footer!.y - footer!.height).toBeCloseTo(8, 0);
-  }
+  const footer = await identity.boundingBox();
+  const sidebar = await page.locator('[data-slot="sidebar"]').boundingBox();
+  const bottom = sidebar!.y + sidebar!.height;
+  expect(bottom).toBe(page.viewportSize()!.height);
+  expect(bottom - footer!.y - footer!.height).toBeCloseTo(8, 0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
 
@@ -284,18 +280,21 @@ async function connectionLayout(page: Page, username: string, admin: boolean) {
   const viewport = page.viewportSize()!;
   await page.goto("/");
   await expect(page).toHaveURL(new URL("/study", page.url()).href);
-  await landOnCollection(page, () => page.getByRole("link", { name: "Collection", exact: true }).click());
+  await landOnCollection(page, () => openPage(page, "Collection"));
   await expect(page).toHaveURL(/\/collection$/);
   await expect(page.getByRole("heading", { name: "Collection", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Collection", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("main")).toBeFocused();
+  await expectCurrentPage(page, "Collection");
   try {
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
-      await page.getByRole("link", { name: "Connection", exact: true }).click();
+      await openPage(page, "Connection");
       await expect(page).toHaveURL(/\/connection$/);
       await accountShell(page, username, admin);
       await audit(page, `connection-${admin ? "admin" : "member"}-${width}`);
+      await openAccountMenu(page);
+      await audit(page, `account-menu-${admin ? "admin" : "member"}-${width}`);
+      await page.keyboard.press("Escape");
     }
     const main = page.getByRole("main");
     await expect(main.locator('[data-slot="card"]')).toHaveCount(3);
@@ -310,33 +309,20 @@ async function connectionLayout(page: Page, username: string, admin: boolean) {
     await page.setViewportSize({ width: 1280, height: 900 });
     await accountShell(page, username, admin);
     await page.setViewportSize({ width: 320, height: 844 });
-    // Text zoom wraps complete navigation links; only the username may ellipsize.
+    // At 200% text the bar may wrap and the menu may scroll, but nothing is cut off.
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    await openAccountMenu(page);
+    const panel = page.getByRole("group", { name: "Signed-in account", exact: true });
+    await expect(panel.getByText(username, { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect(await page.locator('[data-slot="sidebar-menu-button"], [data-slot="sidebar-menu-button"] span, .mobile-account, .mobile-account p').evaluateAll(elements =>
-      elements.every(element => (element.scrollWidth <= element.clientWidth || (element.matches(".mobile-account .identity")
-        && getComputedStyle(element).textOverflow === "ellipsis" && getComputedStyle(element).overflow === "hidden"))
-        && element.scrollHeight <= element.clientHeight))).toBe(true);
-    const identity = page.locator(".mobile-account .identity");
-    await expect(identity).toHaveText(username);
-    await expect(identity).toHaveAttribute("title", username);
-    expect(await page.locator(".mobile-account").ariaSnapshot()).toContain(username);
-    const zoomedLinks = page.getByRole("navigation", { name: "Account", exact: true }).getByRole("link");
-    const zoomedGeometry = await zoomedLinks.evaluateAll(links => links.map(link => {
-      const range=document.createRange(); range.selectNodeContents(link.querySelector("span")!);
-      const bounds=link.getBoundingClientRect();
-      return { top:bounds.top, lines:range.getClientRects().length, width:bounds.width, height:bounds.height,
-        fits:link.scrollWidth<=link.clientWidth && link.scrollHeight<=link.clientHeight };
-    }));
-    expect(new Set(zoomedGeometry.map(link => link.top)).size).toBeGreaterThan(1);
-    for (const link of zoomedGeometry) { expect(link.lines).toBe(1); expect(link.fits).toBe(true); }
-    await zoomedLinks.first().focus();
-    for (const link of (await zoomedLinks.all()).slice(1)) { await page.keyboard.press("Tab"); await expect(link).toBeFocused(); }
-    for (const link of await page.getByRole("navigation", { name: "Account", exact: true }).getByRole("link").all()) {
-      const target = await link.boundingBox();
-      expect(target!.width).toBeGreaterThanOrEqual(44);
-      expect(target!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.locator('[data-slot="sidebar"]').locator("a, a span, .account-menu-panel p, .account-menu-panel button").evaluateAll(elements =>
+      elements.filter(element => !element.closest(".brand")).every(element => element.scrollWidth <= element.clientWidth || getComputedStyle(element).display === "inline"))).toBe(true);
+    for (const control of [...await panel.getByRole("link").all(), panel.getByRole("button", { name: "Sign out", exact: true })]) {
+      await page.keyboard.press("Tab"); await expect(control).toBeFocused(); await expect(control).toBeInViewport({ ratio: .99 });
+      const target = (await control.boundingBox())!;
+      expect(target.width).toBeGreaterThanOrEqual(44); expect(target.height).toBeGreaterThanOrEqual(44);
     }
+    await page.keyboard.press("Escape"); await expect(accountMenu(page)).toBeFocused();
   } finally {
     await page.evaluate(() => { document.documentElement.style.removeProperty("font-size"); });
     await page.setViewportSize(viewport);
@@ -344,7 +330,7 @@ async function connectionLayout(page: Page, username: string, admin: boolean) {
   try {
     for (const width of [1280, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
-      await page.getByRole("link", { name: "Connection", exact: true }).click();
+      await openPage(page, "Connection");
       await expect(page).toHaveURL(/\/connection$/);
       await expect(page.getByRole("heading", { name: "Connect your devices", exact: true })).toBeVisible();
       const documentTime = await page.evaluate(() => performance.timeOrigin);
@@ -356,18 +342,17 @@ async function connectionLayout(page: Page, username: string, admin: boolean) {
         await expect(page.getByRole("link", { name: "Study", exact: true })).toHaveAttribute("aria-current", "page");
         await expect(page.getByRole("main")).toBeFocused();
         expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTime);
-        await page.getByRole("link", { name: "Collection", exact: true }).click();
+        await openPage(page, "Collection");
       });
       await expect(page).toHaveURL(/\/collection$/);
       await expect(page.getByRole("heading", { name: "Collection", exact: true })).toBeVisible();
-      await expect(page.getByRole("link", { name: "Collection", exact: true })).toHaveAttribute("aria-current", "page");
-      await expect(page.getByRole("link", { name: "Connection", exact: true })).not.toHaveAttribute("aria-current", "page");
       await expect(page.getByRole("main")).toBeFocused();
+      await expectCurrentPage(page, "Collection", ["Connection"]);
       expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTime);
     }
   } finally {
     await page.setViewportSize(viewport);
-    await page.getByRole("link", { name: "Connection", exact: true }).click();
+    await openPage(page, "Connection");
     await expect(page).toHaveURL(/\/connection$/);
     await expect(page.getByRole("heading", { name: "Connect your devices", exact: true })).toBeVisible();
   }
@@ -387,11 +372,11 @@ async function expectSignedIn(page: Page) {
       await audit(page);
     }
   } finally { await page.setViewportSize(viewport); }
-  await landOnCollection(page, () => page.getByRole("link", { name: "Collection", exact: true }).click());
+  await landOnCollection(page, () => openPage(page, "Collection"));
   await expect(page).toHaveURL(/\/collection$/);
   await expect(page.getByRole("heading", { name: "Collection", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Collection", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("main")).toBeFocused();
+  await expectCurrentPage(page, "Collection");
   try {
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
@@ -611,7 +596,9 @@ test("setup, invitation, member settings, reset and admin actions over private H
   await connectionLayout(member, memberUsername, false);
   await expect(member.getByRole("main").getByText("Collection", { exact: true })).toHaveCount(0);
   await expect(member.getByText("Total", { exact: true })).toHaveCount(0);
+  await openAccountMenu(member);
   await expect(member.getByRole("link", { name: "Accounts", exact: true })).toHaveCount(0);
+  await member.keyboard.press("Escape");
   const ownResponse = await context.request.get(`${baseURL}/api/me/storage`);
   expect(ownResponse.status()).toBe(200);
   const ownStorage = (await ownResponse.json()).data;
@@ -619,7 +606,7 @@ test("setup, invitation, member settings, reset and admin actions over private H
   expect(ownStorage.collection_bytes).toBeGreaterThan(0);
   expect(ownStorage.media_bytes).toBe(0);
   expect(ownStorage.total_bytes).toBe(ownStorage.collection_bytes + ownStorage.media_bytes);
-  await member.getByRole("link", { name: "Collection", exact: true }).click();
+  await openPage(member, "Collection");
   await expect(member.getByRole("heading", { name: "Collection", exact: true })).toBeVisible();
   await expect(member.getByRole("heading", { name: "Storage on server", exact: true })).toBeVisible();
   for (const [label, bytes] of [["Collection database", ownStorage.collection_bytes], ["Media", ownStorage.media_bytes], ["Total", ownStorage.total_bytes]] as [string, number][]) {
@@ -632,10 +619,15 @@ test("setup, invitation, member settings, reset and admin actions over private H
     await accountShell(member, memberUsername, false);
     await member.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     try {
+      for (const control of [...await member.getByRole("navigation", { name: "Account", exact: true }).getByRole("link").all(), accountMenu(member)]) {
+        await control.focus(); await expect(control).toBeInViewport({ ratio: .99 });
+        const target = (await control.boundingBox())!;
+        expect(target.width).toBeGreaterThanOrEqual(44); expect(target.height).toBeGreaterThanOrEqual(44);
+      }
       expect(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       expect(await member.locator('[data-slot="sidebar-menu-button"], .collection-storage dt, .collection-storage dd').evaluateAll(elements => elements.every(element => element.scrollWidth <= element.clientWidth))).toBe(true);
     } finally { await member.evaluate(() => { document.documentElement.style.removeProperty("font-size"); }); }
-    await expect(member.getByRole("link", { name: "Collection", exact: true })).toHaveAttribute("aria-current", "page");
+    await expectCurrentPage(member, "Collection");
     await audit(member, `collection-member-${width}`);
   }
   await member.setViewportSize({ width: 390, height: 844 });
@@ -645,7 +637,7 @@ test("setup, invitation, member settings, reset and admin actions over private H
   await expect(member.getByRole("heading", { name: "Administrator access required" })).toBeVisible();
   await expect(member.getByRole("button", { name: "Create invitation", exact: true })).toHaveCount(0);
   await expect(member.getByRole("link", { name: "Return to Collection", exact: true })).toHaveAttribute("href", "/collection");
-  await member.getByRole("link", { name: "Security", exact: true }).click();
+  await openPage(member, "Security");
   await expect(member.getByRole("heading", { name: "Security", exact: true, level: 1 })).toBeVisible();
   await audit(member, "password-settings-narrow");
   await member.getByLabel("Current password", { exact: true }).fill(initialPassword);
@@ -727,7 +719,7 @@ test("setup, invitation, member settings, reset and admin actions over private H
   await expect(adminRow.getByRole("button", { name: "Actions for root.admin", exact: true })).toBeFocused();
   await signIn(member, memberUsername, resetPassword);
   await context.request.post(`${baseURL}/api/logout`, { data: {}, headers: { Origin: baseURL! } });
-  await member.getByRole("link", { name: "Security", exact: true }).click();
+  await openPage(member, "Security");
   await expect(member.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   await expect(member.getByLabel("Username", { exact: true })).toHaveValue("");
   await accountAction(memberRow, `Disable ${memberUsername}`);
