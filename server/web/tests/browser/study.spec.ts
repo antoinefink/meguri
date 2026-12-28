@@ -1458,6 +1458,21 @@ test("a menu opened while an answer is saved closes with the reply", async ({ pa
   await page.getByRole("button", { name: "More", exact: true }).click(); const menu = page.getByRole("menu", { name: "More", exact: true });
   await expect(menu).toBeVisible(); held.release(); await expect(menu).toHaveCount(0);
 });
+for (const choice of ["stay", "pause", "end"] as const) test(`a reply with another card gives no false change notice after the menu (${choice})`, async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!), held = gate(); state.settings.interrupt_audio = false; state.answerGate = held.promise;
+  const value = audible("1"); value.predicted_next = { again: null, hard: null, good: null, easy: null };
+  state.head = head([value, card("2")]); await mockAudio(page); await start(page);
+  await expect.poll(() => page.evaluate(() => window.__studyAudio.played)).toEqual(["q1-first"]);
+  await reveal(page); await page.getByRole("button", { name: "Good, 15d", exact: true }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click(); const menu = page.getByRole("menu", { name: "More", exact: true });
+  await expect(menu).toBeVisible();
+  if (choice === "pause") await page.getByRole("menuitem", { name: "Pause audio 5", exact: true }).click();
+  // The queued answer clips end too, until nothing plays.
+  if (choice === "end") await expect.poll(async () => { await page.evaluate(() => window.__studyAudio.players.at(-1)!.end()); return menu.count(); }).toBe(0);
+  if (choice !== "stay") await expect(menu).toHaveCount(0);
+  held.release(); await expect(question(page, "2")).toBeVisible(); await expect(menu).toHaveCount(0);
+  await expect(page.getByText("This card changed on another device.", { exact: false })).toHaveCount(0);
+});
 test("blocked autoplay offers a play button when the card's are hidden", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); state.settings.show_play_buttons = false; state.head = head([audible("1")]);
   await mockAudio(page);

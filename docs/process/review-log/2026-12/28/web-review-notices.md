@@ -42,6 +42,11 @@ started over after showing text left both play buttons visible. A clip that goes
 on while an answer is saved could not be paused by touch: More now opens then,
 with only Pause audio enabled, and closes when the reply arrives.
 
+The reviewer read that follow-up too. Opening More during a save could announce
+that the card had changed on another device when the reply only brought the next
+card. The reply now lets go of the menu's card first. It also closes when the clip ends by
+itself, which left the keyboard focus nowhere. Tests cover both.
+
 ## Verification
 
 - A test adds scripts to the frame document as the proxy does. It and the test of
