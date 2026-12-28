@@ -130,7 +130,7 @@ impl ReadSnapshot<'_> {
             return Ok(());
         }
         crate::search_rows::visit_cells(
-            self.conn(),
+            self.conn().into(),
             &format!("SELECT {columns} FROM {ATTACH_SCHEMA}.\"{component}__{table}\""),
             &[],
             cancel,
@@ -154,7 +154,7 @@ impl ReadSnapshot<'_> {
             return Ok(());
         }
         crate::search_rows::visit_cells(
-            self.conn(),
+            self.conn().into(),
             &format!("SELECT {columns} FROM {ATTACH_SCHEMA}.\"{component}__{table}\" WHERE {filter}"),
             &[],
             cancel,

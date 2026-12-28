@@ -9,4 +9,6 @@
 !server/web/scripts/*.mjs
 !server/web/scripts/audit-applicability.py
 !server/web/scripts/audit-assessment.json
+!server/web/scripts/card-libraries.d.mts
+!server/web/scripts/card-runtime-inputs.json
 !server/web/scripts/report-counts.py

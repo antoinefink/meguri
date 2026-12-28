@@ -39,11 +39,12 @@ async function inventory(directory, prefix = '', depth = 0) {
   return result.sort();
 }
 function assetPath(path) {
-  if (path === '/index.html') return true;
+  if (path === '/index.html' || path === '/card-frame.html') return true;
   if (typeof path !== 'string' || !path.startsWith('/assets/')) return false;
   const name = path.slice(8);
   return name.length <= 200 && !name.startsWith('.')
-    && /^[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(js|css|png|woff2)$/.test(name);
+    && (/^card-math-[a-f0-9]{64}\.json$/.test(name)
+      || /^[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(js|css|png|woff2)$/.test(name));
 }
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 // Resolve host ancestors (for example macOS /tmp), never the script itself.

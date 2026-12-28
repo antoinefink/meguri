@@ -59,7 +59,7 @@ async function brand(page: Page) {
     expect(await lockup.evaluate(element => element.tagName)).toBe("P");
   } else {
     await expect(brandLink).toBeVisible();
-    await expect(brandLink).toHaveAttribute("href", "/collection");
+    await expect(brandLink).toHaveAttribute("href", "/study");
     await expect(brandLink).toHaveCSS("text-decoration-line", "none");
     expect(await brandLink.evaluate(element => getComputedStyle(element).color === getComputedStyle(element.parentElement!).color)).toBe(true);
   }
@@ -86,7 +86,7 @@ async function accountShell(page: Page, username: string, admin: boolean) {
   await brand(page);
   const mobile = page.viewportSize()!.width <= 768;
   const navigation = page.getByRole("navigation", { name: "Account", exact: true });
-  const names = admin ? ["Collection", "Browse", "Connection", "Security", "Accounts"] : ["Collection", "Browse", "Connection", "Security"];
+  const names = admin ? ["Study", "Collection", "Browse", "Connection", "Security", "Accounts"] : ["Study", "Collection", "Browse", "Connection", "Security"];
   await expect(navigation.getByRole("link")).toHaveCount(names.length);
   await expect(navigation.getByRole("link")).toHaveText(names);
   for (const name of names) {
@@ -282,7 +282,9 @@ async function landOnCollection(page: Page, navigate: () => Promise<unknown>) {
 
 async function connectionLayout(page: Page, username: string, admin: boolean) {
   const viewport = page.viewportSize()!;
-  await landOnCollection(page, () => page.goto("/"));
+  await page.goto("/");
+  await expect(page).toHaveURL(new URL("/study", page.url()).href);
+  await landOnCollection(page, () => page.getByRole("link", { name: "Collection", exact: true }).click());
   await expect(page).toHaveURL(/\/collection$/);
   await expect(page.getByRole("heading", { name: "Collection", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Collection", exact: true })).toHaveAttribute("aria-current", "page");
@@ -349,6 +351,11 @@ async function connectionLayout(page: Page, username: string, admin: boolean) {
       await landOnCollection(page, async () => {
         if (width === 1280) await logo.locator("img").click();
         else { await logo.focus(); await page.keyboard.press("Enter"); }
+        await expect(page).toHaveURL(new URL("/study", page.url()).href);
+        await expect(page.getByRole("link", { name: "Study", exact: true })).toHaveAttribute("aria-current", "page");
+        await expect(page.getByRole("main")).toBeFocused();
+        expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTime);
+        await page.getByRole("link", { name: "Collection", exact: true }).click();
       });
       await expect(page).toHaveURL(/\/collection$/);
       await expect(page.getByRole("heading", { name: "Collection", exact: true })).toBeVisible();
@@ -366,9 +373,8 @@ async function connectionLayout(page: Page, username: string, admin: boolean) {
 }
 
 async function expectSignedIn(page: Page) {
-  await expect(page).toHaveURL(/\/collection$/);
-  await expect(page.getByRole("heading", { name: "Collection", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Collection", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page).toHaveURL(new URL("/study", page.url()).href);
+  await expect(page.getByRole("link", { name: "Study", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("main")).toBeFocused();
   const viewport = page.viewportSize()!;
   try {
@@ -377,6 +383,17 @@ async function expectSignedIn(page: Page) {
       await expect(page.getByRole("status").filter({ hasText: /^Signed in\.$/ })).toBeVisible();
       await expect(page.locator(".outcome").filter({ hasText: /^Signed in\.$/ })).toHaveCSS("background-color", "rgb(245, 247, 245)");
       // Audit the actual sign-in result before navigation clears its flash notice.
+      await audit(page);
+    }
+  } finally { await page.setViewportSize(viewport); }
+  await landOnCollection(page, () => page.getByRole("link", { name: "Collection", exact: true }).click());
+  await expect(page).toHaveURL(/\/collection$/);
+  await expect(page.getByRole("heading", { name: "Collection", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Collection", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("main")).toBeFocused();
+  try {
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
       await audit(page);
     }
   } finally { await page.setViewportSize(viewport); }
@@ -681,7 +698,7 @@ test("setup, invitation, member settings, reset and admin actions over private H
   await openCapability(member, reset);
   await expect(member.getByRole("heading", { name: "Check your account" })).toBeVisible();
   await expect(member.getByText(`You are signed in as ${memberUsername} (member).`, { exact: true })).toBeVisible();
-  await expect(member.getByRole("link", { name: "Return to your account", exact: true })).toHaveAttribute("href", "/collection");
+  await expect(member.getByRole("link", { name: "Return to your account", exact: true })).toHaveAttribute("href", "/study");
   await member.getByRole("button", { name: `Sign out ${memberUsername}`, exact: true }).click();
   await expect(member.getByRole("heading", { name: "Reset your sign-in" })).toBeVisible();
   await expect(member.getByLabel("Username", { exact: true })).toHaveCount(0);
@@ -751,7 +768,7 @@ test("setup, invitation, member settings, reset and admin actions over private H
   await expect(memberRow).toHaveCount(0);
   await openCapability(page, `/setup#token=${fixture.setup_token}`);
   await expect(page.getByRole("heading", { name: "Signed in as root.admin" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Open Collection", exact: true })).toHaveAttribute("href", "/collection");
+  await expect(page.getByRole("link", { name: "Open Study", exact: true })).toHaveAttribute("href", "/study");
   expect(new URL(page.url()).hash).toBe("");
   expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
   expect(await member.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);

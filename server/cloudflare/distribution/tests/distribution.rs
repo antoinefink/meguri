@@ -56,10 +56,14 @@ impl Fixture {
         put(inputs.web_run.join("dist/index.html"), index);
         put(inputs.web_run.join("dist/assets/main-abcdefgh.js"), js);
         put(inputs.web_run.join("dist/assets/lazy-ijklmnop.js"), js);
+        let math = br#"{"notices":"synthetic MIT notice","components":{"tex-svg.js":"/* inert fixture */"}}"#;
+        let math_path = format!("/assets/card-math-{}.json", hash(math));
+        put(inputs.web_run.join(format!("dist{math_path}")), math);
         json_put(inputs.web_run.join("prepared/assets.json"), &json!([
             {"path":"/index.html","sha256":hash(index),"bytes":index.len()},
             {"path":"/assets/main-abcdefgh.js","sha256":hash(js),"bytes":js.len()},
             {"path":"/assets/lazy-ijklmnop.js","sha256":hash(js),"bytes":js.len()},
+            {"path":math_path,"sha256":hash(math),"bytes":math.len()},
         ]));
         Self {root, inputs}
     }
@@ -93,6 +97,10 @@ fn deterministic_standalone_has_only_logical_provenance_and_source_bound_checksu
         assert_eq!(assets[index]["bytes"], full.len());
         assert_ne!(hash(compact), hash(&full));
     }
+    let math_path = assets[3]["path"].as_str().unwrap();
+    let math = fs::read(f.inputs.web_run.join(format!("dist{math_path}"))).unwrap();
+    assert_eq!(files[&format!("public{math_path}")], math);
+    assert_eq!(assets[3]["sha256"], hash(&math));
     assert_eq!(files["notices/web-runtime.txt"].as_slice(), b"runtime license\n");
     assert_eq!(files["notices/web-third-party.txt"].as_slice(), b"third-party license\n");
     assert_eq!(files["worker/engine.wasm"].as_slice(), b"\0asm\x01\0\0\0".as_slice());

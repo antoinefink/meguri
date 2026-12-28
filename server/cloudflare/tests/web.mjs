@@ -74,7 +74,7 @@ export async function testWeb(fetchOrigin, secret) {
       headers: { "x-forwarded-host": "worker.test", "x-forwarded-proto": "https" } }, 403, "origin_rejected");
   }
   const owner = (await ok("/api/setup", { method: "POST", body: claim }, 201)).data;
-  assert.deepEqual(Object.keys(owner).sort(), ["id", "role", "username"]);
+  assert.deepEqual(Object.keys(owner).sort(), ["id", "role", "study", "username"]);
   assert.equal(owner.username, "owner");
   assert.equal(owner.role, "admin");
   assert.match(owner.id, /^[A-Za-z0-9_-]{43}$/);
@@ -86,6 +86,18 @@ export async function testWeb(fetchOrigin, secret) {
   const login = await ok("/api/login", { method: "POST", body: { username: "OWNER", password } });
   assert.deepEqual(login.data, owner);
   ownerCookie = cookie(login.response);
+  assert.equal(owner.study, false);
+  for (const name of ['overview','prepare','start','refresh','answer','action','undo','redo','deck-action','custom','card-info','settings','end','media']) {
+    const path = `/api/me/study/${name}`;
+    await fail(path, { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': owner.id } }, 503, 'study_unavailable');
+  }
+  await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {} }, 400, 'invalid_request');
+  await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': 'malformed' } }, 400, 'invalid_request');
+  await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': Buffer.alloc(32, 1).toString('base64url') } }, 409, 'stale_authority');
+  await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': owner.id }, origin: null }, 403, 'origin_rejected');
+  await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': owner.id, 'sec-fetch-site': 'cross-site' } }, 403, 'origin_rejected');
+  await fail('/api/me/study/overview', { method: 'POST', session: ownerCookie, body: {}, headers: { 'x-meguri-expected-account': owner.id }, origin: 'https://outside.invalid' }, 403, 'origin_rejected');
+  await fail('/api/me/study/overview', { method: 'POST', body: {}, headers: { 'x-meguri-expected-account': owner.id } }, 401, 'authentication_failed');
   const secondLogin = await ok("/api/login", { method: "POST", body: { username: "owner", password } });
   const secondCookie = cookie(secondLogin.response);
   assert.notEqual(secondCookie, ownerCookie);
@@ -118,6 +130,7 @@ export async function testWeb(fetchOrigin, secret) {
   const member = (await ok("/api/invitations/claim", { method: "POST",
     body: { token: inviteToken, username: "member", password: memberPassword } }, 201)).data;
   assert.equal(member.role, "member");
+  assert.equal(member.study, false);
   assert.notEqual(member.id, owner.id);
   await fail("/api/invitations/claim", { method: "POST",
     body: { token: inviteToken, username: "another", password: memberPassword } }, 403, "capability_invalid");
@@ -130,7 +143,8 @@ export async function testWeb(fetchOrigin, secret) {
   for (const account of list) {
     assert.equal(account.enabled, true);
     assert.equal(account.provisioning_state, "ready");
-    for (const key of Object.keys(account)) assert.ok(["id", "username", "role", "enabled", "provisioning_state", "storage"].includes(key));
+    assert.equal(account.study, false);
+    for (const key of Object.keys(account)) assert.ok(["id", "username", "role", "enabled", "provisioning_state", "storage", "study"].includes(key));
   }
 
   await fail("/api/password", { method: "POST", session: memberCookie,
@@ -160,6 +174,7 @@ export async function testWeb(fetchOrigin, secret) {
   assert.equal(disabledReset.id, member.id);
   assert.equal(disabledReset.enabled, false);
   assert.equal(disabledReset.role, "member");
+  assert.equal(disabledReset.study, false);
   assert.equal(disabledReset.username, disabledBefore.username);
   assert.equal(disabledReset.provisioning_state, "ready");
   assert.ok(disabledReset.storage.collection_bytes > 0);

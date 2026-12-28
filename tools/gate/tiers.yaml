@@ -145,7 +145,7 @@ runs:
     tier: T0
     placement: docker:dev
     class: unit
-    triggers: &sync-server [server/, tools/mg.d/meguri-sync.sh, core/crates/meguri-model/, core/Cargo.toml, core/rust-toolchain.toml, docker/dev.Dockerfile, docker/compose.yml, docker/dev.Dockerfile.dockerignore]
+    triggers: &sync-server [server/, tools/mg.d/meguri-sync.sh, core/crates/meguri-model/, core/crates/meguri-sched/, core/crates/meguri-storage/, core/crates/meguri-search/, core/crates/meguri-template/, core/crates/meguri-text/, core/Cargo.toml, core/rust-toolchain.toml, docker/dev.Dockerfile, docker/compose.yml, docker/dev.Dockerfile.dockerignore]
     budget_s: 2400
   - id: sync-server-lint
     job: sync-server-lint
@@ -159,21 +159,21 @@ runs:
     tier: T0
     placement: docker:dev
     class: static
-    triggers: [server/Cargo.toml, server/Cargo.lock, server/deny.toml, server/about.toml, server/DEPENDENCIES.md, server/LICENSE, server/rust-toolchain.toml, tools/mg.d/meguri-sync.sh, core/crates/meguri-model/, core/Cargo.toml, core/rust-toolchain.toml, docker/dev.Dockerfile, docker/compose.yml, docker/dev.Dockerfile.dockerignore]
+    triggers: [server/Cargo.toml, server/Cargo.lock, server/deny.toml, server/about.toml, server/DEPENDENCIES.md, server/LICENSE, server/rust-toolchain.toml, tools/mg.d/meguri-sync.sh, core/crates/meguri-model/, core/crates/meguri-sched/, core/crates/meguri-storage/, core/crates/meguri-search/, core/crates/meguri-template/, core/crates/meguri-text/, core/Cargo.toml, core/rust-toolchain.toml, docker/dev.Dockerfile, docker/compose.yml, docker/dev.Dockerfile.dockerignore]
     budget_s: 600
   - id: sync-server-package-test
     job: sync-server-package-test
     tier: T0
     placement: host
     class: data-safety
-    triggers: [tools/tests/sync_package.bats, tools/tests/sync_package_context_test.py, server/, core/crates/meguri-model/, core/Cargo.toml, core/rust-toolchain.toml, tools/mg, tools/mg.d/sync-package.sh, tools/mg.d/meguri-sync.sh, tools/mg.d/sync-web.sh, tools/mg.d/host.sh, docker/dev.Dockerfile, docker/dev.Dockerfile.dockerignore, docker/compose.yml, docker/sync-web-compose.yml, docker/sync-web.Dockerfile, docker/sync-web.Dockerfile.dockerignore]
+    triggers: [tools/tests/sync_package.bats, tools/tests/sync_package_context_test.py, server/, core/crates/meguri-model/, core/crates/meguri-sched/, core/crates/meguri-storage/, core/crates/meguri-search/, core/crates/meguri-template/, core/crates/meguri-text/, core/Cargo.toml, core/rust-toolchain.toml, tools/mg, tools/mg.d/sync-package.sh, tools/mg.d/meguri-sync.sh, tools/mg.d/sync-web.sh, tools/mg.d/host.sh, docker/dev.Dockerfile, docker/dev.Dockerfile.dockerignore, docker/compose.yml, docker/sync-web-compose.yml, docker/sync-web.Dockerfile, docker/sync-web.Dockerfile.dockerignore]
     budget_s: 3600
   - id: meguri-provider-real-server
     job: meguri-provider-real-server
     tier: T1
     placement: [host, docker:dev]
     class: sync
-    triggers: [server/, core/crates/meguri-host/, core/crates/meguri-sync/, core/crates/meguri-engine/, core/crates/meguri-storage/, core/crates/meguri-package/, core/crates/meguri-model/, core/Cargo.toml, core/Cargo.lock, core/rust-toolchain.toml, specs/sync/meguri-provider.md, tools/mg, tools/mg.d/meguri-provider-test.sh, tools/mg.d/sync-package.sh, tools/mg.d/meguri-sync.sh, tools/mg.d/host.sh, tools/tests/meguri_provider_real_server.bats, tools/gate/tiers.yaml, docker/dev.Dockerfile, docker/dev.Dockerfile.dockerignore, docker/compose.yml]
+    triggers: [server/, core/crates/meguri-host/, core/crates/meguri-sync/, core/crates/meguri-engine/, core/crates/meguri-storage/, core/crates/meguri-package/, core/crates/meguri-model/, core/crates/meguri-sched/, core/crates/meguri-search/, core/crates/meguri-template/, core/crates/meguri-text/, core/Cargo.toml, core/Cargo.lock, core/rust-toolchain.toml, specs/sync/meguri-provider.md, tools/mg, tools/mg.d/meguri-provider-test.sh, tools/mg.d/sync-package.sh, tools/mg.d/meguri-sync.sh, tools/mg.d/host.sh, tools/tests/meguri_provider_real_server.bats, tools/gate/tiers.yaml, docker/dev.Dockerfile, docker/dev.Dockerfile.dockerignore, docker/compose.yml]
     budget_s: 3600
   - id: native-durability
     job: native-durability
@@ -228,7 +228,7 @@ runs:
     stage: canary
     placement: host
     class: ui
-    triggers: [server/, core/crates/meguri-model/, core/Cargo.toml, core/rust-toolchain.toml, tools/mg.d/meguri-sync.sh, tools/mg.d/sync-web.sh, tools/mg.d/meguri-sync-reference.sh, oracle/meguri-sync-server/, docker/dev.Dockerfile, docker/dev.Dockerfile.dockerignore, docker/compose.yml, docker/sync-web-compose.yml, docker/sync-web.Dockerfile, docker/sync-web.Dockerfile.dockerignore, docker/meguri-sync-reference.Dockerfile, docker/meguri-sync-reference.Dockerfile.dockerignore, docker/meguri-sync-reference.compose.yml, conformance/schema/meguri-sync-server.schema.json, conformance/catalog/meguri-sync-server.json, conformance/fixtures/meguri-sync-server/, conformance/recordings/scenarios/meguri-sync-server/, specs/conformance/meguri-sync-server.md, specs/conformance/meguri-sync-candidate.md, "specs/sync/server-*.md"]
+    triggers: [server/, core/crates/meguri-model/, core/crates/meguri-sched/, core/crates/meguri-storage/, core/crates/meguri-search/, core/crates/meguri-template/, core/crates/meguri-text/, core/Cargo.toml, core/rust-toolchain.toml, tools/mg.d/meguri-sync.sh, tools/mg.d/sync-web.sh, tools/mg.d/meguri-sync-reference.sh, oracle/meguri-sync-server/, docker/dev.Dockerfile, docker/dev.Dockerfile.dockerignore, docker/compose.yml, docker/sync-web-compose.yml, docker/sync-web.Dockerfile, docker/sync-web.Dockerfile.dockerignore, docker/meguri-sync-reference.Dockerfile, docker/meguri-sync-reference.Dockerfile.dockerignore, docker/meguri-sync-reference.compose.yml, conformance/schema/meguri-sync-server.schema.json, conformance/catalog/meguri-sync-server.json, conformance/fixtures/meguri-sync-server/, conformance/recordings/scenarios/meguri-sync-server/, specs/conformance/meguri-sync-server.md, specs/conformance/meguri-sync-candidate.md, "specs/sync/server-*.md"]
     budget_s: 1800
 
   # --- T0: tooling self-tests -------------------------------------------------
@@ -527,7 +527,7 @@ runs:
     tier: T1
     placement: host
     class: sync
-    triggers: &sync-server-candidate [server/, core/crates/meguri-model/, core/Cargo.toml, core/rust-toolchain.toml, tools/mg.d/meguri-sync.sh, tools/mg.d/meguri-sync-reference.sh, oracle/meguri-sync-server/, docker/dev.Dockerfile, docker/dev.Dockerfile.dockerignore, docker/compose.yml, docker/meguri-sync-reference.Dockerfile, docker/meguri-sync-reference.Dockerfile.dockerignore, docker/meguri-sync-reference.compose.yml, conformance/schema/meguri-sync-server.schema.json, conformance/catalog/meguri-sync-server.json, conformance/fixtures/meguri-sync-server/, conformance/recordings/scenarios/meguri-sync-server/, specs/conformance/meguri-sync-candidate.md, "specs/sync/server-*.md"]
+    triggers: &sync-server-candidate [server/, core/crates/meguri-model/, core/crates/meguri-sched/, core/crates/meguri-storage/, core/crates/meguri-search/, core/crates/meguri-template/, core/crates/meguri-text/, core/Cargo.toml, core/rust-toolchain.toml, tools/mg.d/meguri-sync.sh, tools/mg.d/meguri-sync-reference.sh, oracle/meguri-sync-server/, docker/dev.Dockerfile, docker/dev.Dockerfile.dockerignore, docker/compose.yml, docker/meguri-sync-reference.Dockerfile, docker/meguri-sync-reference.Dockerfile.dockerignore, docker/meguri-sync-reference.compose.yml, conformance/schema/meguri-sync-server.schema.json, conformance/catalog/meguri-sync-server.json, conformance/fixtures/meguri-sync-server/, conformance/recordings/scenarios/meguri-sync-server/, specs/conformance/meguri-sync-candidate.md, "specs/sync/server-*.md"]
     budget_s: 1200
   - id: sync-server-interop
     job: sync-server-interop

@@ -54,7 +54,7 @@ Add Browse to the signed-in account sidebar. It shows the cards in the member’
 
 ### Scope and reuse
 
-This release covers individual cards and their notes. Bulk editing, the full native query language and study sessions are outside its scope.
+This release covers individual cards and their notes. Bulk editing, the full native query language and study sessions are outside its scope. The [web study plan](2026-12-24-1429-feat-web-study-plan.md) lifts the study session exclusion as of 2026-12-24.
 
 The Rust server already supports filtered note search, deck and note-type lookup, note creation, and revision-checked edits. Its existing search requires a filter and returns notes. Planning should assess reuse for the card list, field-specific matches, deletion and browser-session access. The server currently depends on the shared model crate. [Collection operations](../../specs/servers/meguri-collection-mcp.md) · [Server dependencies](../../server/Cargo.toml) · [Native Browse deletion behavior](../../specs/browser/workspace.md)
 

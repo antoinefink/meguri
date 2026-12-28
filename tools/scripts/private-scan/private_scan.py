@@ -848,7 +848,7 @@ PUBLIC_ARTIFACTS = {
     "server/tests/native_limits.rs":
         "191926e1d866429f9c449259d2b043cd4c91b585286a6da0310f2569d4b02d16",
     "server/cloudflare/src/service.rs":
-        "ae09f21e20918c5f297b899dbb15c70c54597a95a50bf965b12cfc7d6827b693",
+        "ed205f83d54ccc3fd26c7e3f9094bf2bd145aed262fbe60873e26f9dc0c2ca8b",
     "server/cloudflare/src/web/auth.rs":
         "acd067cb80776afb19f213bc99dc33b659088ea80ce81b37b0ebe9e53cb9a01e",
     "server/cloudflare/src/tests.rs":
@@ -856,7 +856,7 @@ PUBLIC_ARTIFACTS = {
     "server/cloudflare/src/oauth/tests.rs":
         "dbfa1e197f5deabb7be16b382a25a38153022921c0c60018b758f73630b9ce2d",
     "server/cloudflare/src/web/tests.rs":
-        "3ad3bc71c387b80ac456dd401437f731d31b666c828279681e581998de3ebc1a",
+        "25aaf6668a64d266c27aceed4f7cacc0fd7010a98c78a878fdb9a72743ce1009",
     "docs/process/review-log/2026-12/21/mcp-template-warning.md":
         "aa40c05e7e0c386d5c99d6e39c954c6d5e4d6c578cbee01f9770f4c37491a277",
     "server/src/mcp_service/management_tests/append_fields.rs":
@@ -896,7 +896,7 @@ PUBLIC_ARTIFACTS = {
     "docs/plans/2026-12-20-1950-feat-mcp-deck-audits-plan.md":
         "ca76eb85233e647a60cadc75a0a2bfee010a14718822f5a456bf76d36f0a7903",
     "server/src/collection/mcp/history.rs":
-        "316bdda5cadd37ee27d801f27ad7737eb8720757c9b4fd467b3b93afcaa226ca",
+        "0c40206ee921d92e34598bb37cd574c08c81709e9d74b02eaad838617b67a2d9",
     "server/src/collection/mcp/inspect/notes.rs":
         "5b32e672ff7d726bce5bebe298b992fdc50085e9d74267f404c407f7dd5366de",
     "docs/process/review-log/2026-12/19/batch-mcp.md":
@@ -1083,22 +1083,16 @@ PUBLIC_ARTIFACTS = {
         'd3bf796f9a856ee6dc307201c094b3af536b0e70f77fff61853fc85837c5135d',
     'docs/process/review-log/2026-12/17/cloudflare-sync.md':
         '6133726fa227c156d7e8b58d10c6b0a97b33ef760ad225a4ea85bfb932c6279e',
-    'tools/cloudflare-browser/run.mjs':
-        '0cb508da37f58c09e5cac2ce562abef50837699e73a33dd5c15fe789b64a7cd7',
     'tools/cloudflare-browser/flows.mjs':
         '7c614bab0c5af4d6da26df29879535ceb01408e2b5b398f79219a57824a54c03',
     'server/web/src/forms.tsx':
         'd9e1c358891a7ebc05c8e63399b027aade2f48a72077c670bf4c32d5f6c0b21e',
     'server/cloudflare/worker/storage.mjs':
         'eac59d29965647e3ab379f484c16ff580da081c40e5d63434e3fe43d89becbfa',
-    'server/cloudflare/worker/service.mjs':
-        '8c2ffcefa15bb8f4837e27dfca3f72536578a368b85e550a699a323607c9fe2e',
     'server/cloudflare/worker/index.mjs':
         'bd7b56be1039c7547e2b21378cf928f4b88619509fe29f3fb71c90855bb29c4e',
     'server/cloudflare/tests/storage.test.mjs':
         '0b7404cb1a8b30109ce319a6baa132c2e38c0cac1167cda517cde7cee8dceb9d',
-    'server/cloudflare/tests/service.test.mjs':
-        '7c7d6c05130800aaf4ffdad50eb9b86e516c16f453375fd96117092a7a6c668e',
     'server/cloudflare/tests/routes.test.mjs':
         '9b07f7d36de6d86b7918681ceebc5c5ff14f50c6e8831e3f247ec9915cec0548',
     'server/cloudflare/tests/operator.mjs':
@@ -1133,8 +1127,6 @@ PUBLIC_ARTIFACTS = {
         '8e615a45b9f98cdb2d652fc3ca472adb50ee5be5de4637cd0968100629e6c8c3',
     'server/cloudflare/OPERATOR.md':
         '4483976b95b58d974977a4f7071a05079c4749ade9a969923fa9eff557c33761',
-    'server/cloudflare/API.md':
-        '8ab77e529d78a48845a8df9d9243abfa8acbe57c19c548e7c3e224f2041999a9',
     'server/cloudflare/AGENTS.md':
         '1f2ca793a09573b8754b9b194f370bba2132fcef5c6ae406812dc16c4ba8deb4',
     'tools/cloudflare-provider/verification.md':
@@ -1224,13 +1216,13 @@ PUBLIC_ARTIFACTS = {
         "a15a4b80138f4fc769b16afb9298e0d67aa88e520a2712c0e15d5059edbbd4ec",
     "core/crates/meguri-testkit/fixtures/recipes/review-editor.yaml": "47fca0bec62e69b0a5d8cf51dab5a6c740c8f17923383f130453125ac480195b",
     "server/web/tests/browser/browse.spec.ts":
-        "5b91ea83795f61e2ec88871e699c908d623d91cb808e325d29cdb566e7ec1da2",
+        "b0c756eeafedde692bca8464247e0163c18351aacb796eae54fd015c24735dd7",
     "server/web/tests/browser/browse-real.spec.ts":
-        "3ff13664df064adc095a2558404f0a7113a0a98725481dfe31033ccc68cc44ad",
+        "188ee4e44d8d2947da9e3e829b0343941d71f69db9647013cd46a5638241b555",
     "server/web/src/browse.tsx":
-        "5fc7f9d4240624daf80a72aac8ccfd7160140696cb7c391bd5dcb2c02531aa8a",
+        "832d55ebef18348506a0ca182974da2afd846cd9536b07b2779ea90990afdff1",
     "server/tests/browse.rs":
-        "d83caabe7cb86e4b6ac9befa5e4e5d4c469af11fa0dd4ea0142f2fd6e0cc198a",
+        "e4c8642f789217974e3e0cf039549dfb148ad3980c50f4a826ce3c7138066ada",
     'app/Packages/MeguriCore/Tests/CoreBridgeTests/MutationServiceTests.swift':
         '942a5279b631f540be37d0031fd3e2032911b21a56a822b9551f6d0e11a295b4',
     'app/Packages/MeguriKit/Sources/Features/Editor/FieldPicturePaste.swift':
@@ -1413,8 +1405,6 @@ PUBLIC_ARTIFACTS = {
         'd0f1710720bc5b9d16c22f715f1094909a5978401fd22c65ecefcb07e66c60c6',
     'server/web/scripts/audit-applicability.py':
         '974bea89755ce61df03b7a8139ec7938cdbabd141339f30ae4904c64b1cfd5ad',
-    'server/web/scripts/audit-assessment.json':
-        "8e66faf6af3848c5afda6a9078209ebdcf50da79d48e3ac4fef249b380408173",
     'tools/tests/meguri_sync.bats':
         '28f47c0344b00e5586431b8e2efca2e3f870b650d23ba5f6f268d191c4a9d4b5',
     'tools/tests/sync_web_applicability_test.py':
@@ -1619,8 +1609,6 @@ PUBLIC_ARTIFACTS = {
         'e978248b6b56da9e372975322a98dd9a51135d1b375e32ed6d5ca69f3aab792d',
     'server/web/upstream-records.json':
         "07fc684880272af0551e6ff2b66acd23142807eb9577ad7504e3c75542cb7356",
-    'server/web/src/style.css':
-        "7e2f3d46558346ac0d56be2b2151414f9641e7cf8e0133ee2ccecf0d1ff18b09",
     'server/web/src/app.tsx':
         "8652b65db8423ec8ffcdb4a56a0511483206a6f1b05a3ed5bbb8545d39e230cc",
     'server/web/tests/browser/accounts.spec.ts':
@@ -1708,8 +1696,78 @@ PUBLIC_ARTIFACTS = {
         "c66f06426d7aa4d8f44c11ce01768f0e01982c24041e9074d76a6b2eb79d37b0",
     "specs/sync/server-media.md":
         "32f9eff487e305d1d17bad276c3797de4e7664dae22662e4b72a61bd2c3166cb",
+    "docs/plans/2026-12-24-1429-feat-web-study-plan.md":
+        "fa85a9f7f216ffefea09aa18d35fcf818f9be7f9db7a94b010ef24443e39388d",
+    "docs/process/review-log/2026-12/24/web-study-trial.md":
+        "f6b6a83150c1e4fdd68a3462f693c61f0a287a3860674a883d6cd0e2ee2e20ed",
+    "server/web/tests/browser/study-real.spec.ts":
+        "fcaffae23631773957f4737d46b8baadb8bfcc2f358c651a6ffae07b1ec687a6",
+    "server/src/collection/mcp/study/render/media.rs":
+        "6729b45c6dd9736f60238d8a26b69dcb17b8f5131d0a106de87dacde3be01633",
+    "server/src/collection/mcp/study/queue/effects.rs":
+        "022b0084333d0c0942c61396661bbf5d054e03f40f2f54e56ec330310e9cf096",
+    "server/cloudflare/API.md":
+        "20f40aa5b1c98bb82f7ab876eb913f0021fdf39210aac12d2a1c31f1d23e034b",
+    "server/cloudflare/tests/service.test.mjs":
+        "627df9c6a02a13ca46fa34b5943cb59926946e5b8ae670de14a909daa3889514",
+    "server/cloudflare/worker/service.mjs":
+        "d0e43c9c50486d9314fbd1f0399af3ac608c4c0e693933b6bc95ad8954d09145",
+    "server/src/httpapi/mod.rs":
+        "1bea1917134eb6eb467fe8c24ef7080fcc49e24d5a08b7d67c4e8b73e81b6b58",
+    "server/web/src/browse-state.css":
+        "4ba9fd86add558ebd0f9f9b3d834e86d048d56f1792edfaeefdbe35fff371b31",
+    "server/src/collection/mcp/study/operations/tests.rs":
+        "3c1241b298eb755b35a725d1767265529501738f25b8b6451fc9795f9f2d420e",
+    "server/web/tests/browser/study-frame.spec.ts":
+        "5a3030775d487dd90d6c18e49df14480b3ab1de66ea775fea2e97e354ff5914c",
+    "server/web/tests/study-frame.test.ts":
+        "6f34179c0ed8f471e20b5e59ab44ffaa1722fe2332c74e29929a173d041f6845",
+    "server/web/src/study-activity.tsx":
+        "42d1fdfdaa2a9201b667699f7c9bf8f7109a37fa6261ef1133f286dffa345894",
+    "server/web/src/study-review.tsx":
+        "8b1470e2dfd6d54f35c47b927498d5694e9dde2f6dd150e911e6114b56f244fd",
+    "server/web/src/study-settings.tsx":
+        "39d5da3ced4efe6c61b7435663a42d6856cd21ef600c169d4669bc745e893743",
+    "server/web/src/study.css":
+        "1fd9c32b405f35e265cf15345195231d025d4c4f28ecf2e665d273c098555e37",
+    "server/web/src/style.css":
+        "3d11c338eda5e6d4e09d90df37538fe049f51a768143439c72a3c9296ad05c77",
+    "server/web/tests/browser/study.spec.ts":
+        "4322d79a5bada12868225c1785e1121cd395a1f937be3855415c0e06f5548ff9",
+    "server/src/accounts/study.rs":
+        "ebed12d961d6d3d5bc65a18bf26e4de510373f6f1c8ae5076882fac6da519a71",
+    "server/src/collection/mcp/study.rs":
+        "dbaa0bb16bf07061f3b920a0b920d143eca3fcec5c6bd33d5d458d184470a3ec",
+    "server/src/collection/mcp/study/history.rs":
+        "bd9a0dd6aa6641a37780449a33a472571b127093af0e7c8fc9e9f9cecf5570fa",
+    "server/src/collection/mcp/study/session.rs":
+        "a3d4055095af72b70689fe2e61d798bfed4285490995d8994dc3bc6bb6a42be7",
+    "server/src/collection/mcp/study/tests.rs":
+        "20275727a9ddc61da0c567c6faefa4974bf008cc33a01b26140c1534b243e3ef",
+    "server/web/scripts/card-runtime-inputs.json":
+        "f028e2d58a37493ce2662ecbdc7c2d23f8a34c786561c2ab71d36be9b9e96c2c",
+    "tools/cloudflare-browser/run.mjs":
+        "ac464b9bcfbbf3c9884a5b247301d04b8e636fb07ff4e2d4b1f0f7e5b0a851cc",
+    "server/web/src/study-frame.tsx":
+        "f136ed92b43cd77702c9557d605f2fb5636d03d0dd376715355c7a582093ac4e",
+    "server/src/collection/mcp/study/queue/tests.rs":
+        "43b26932558878fa8b8006cd036c4cc9443fdac3b0d805735285f7dfec424993",
+    "server/tools/package-smoke.mjs":
+        "a8fd0ca5840d9821207b937cf5807986d30c16460d1132d8de0d02c56d24781a",
+    "server/src/collection/mcp/study/queue/states.rs":
+        "e594b09c732aafbf7f2161505e74fce2a95319cee608fe25ccbb7ad9d724dded",
+    "server/tests/study.rs":
+        "e72bb6d353eb253a29742ac572a78aa72e2a84890750fea49547a9e0be13914f",
+    "server/web/src/study.tsx":
+        "4026ecb2eabf78729d8c92c06e2ad349de2b96ce6955857782118734fd759833",
+    "server/web/tests/study-frame-math.test.ts":
+        "d0877b5af7ada9f6fb1b67a4e6373783243488b0fe5d8d4a46b067e61a20b305",
+    "server/web/scripts/audit-assessment.json":
+        "94bd5763799131bae4ea3bb4b6faf4f76c657a42025db5158b777f59fd2ade21",
+    "docs/process/review-log/2026-12/24/web-study.md":
+        "659541771e93711a2ece0757e4b0e02a9c4f14fa66e789035dc41703bfa48ab1",
     "docs/plans/2026-11-25-1512-feat-online-browse-plan.md":
-        "42ece08d046176f26f02f6e6f6e2d68f26f5029d9ddca6f5b7ff77f38b81d798",
+        "8638a95c2abc4ff06acd5622d7ffdc25f9a5df501e0f801d4f2caa31ca669671",
     "docs/plans/2026-11-26-0903-feat-browse-two-layouts-plan.md":
         "b57b679c7c2ad0b0a60fbbb7f849125fe8f1f52b24e0ace28c9391bd8234a9f2",
     "docs/process/review-log/2026-11/26/browse-two-layouts-20261126.md":
@@ -1739,7 +1797,7 @@ PUBLIC_ARTIFACTS = {
     "server/src/collection/mcp/management/images.rs":
         "8fa6c6d2b449d9dc44a1653fe42f20febc258b87d718c377f6aac43a5c0eb5e6",
     "server/src/collection/mcp/management/journal.rs":
-        "9a1e0d34705f3b389a792b972c7825404f180dc7b726da2fcde8abe0c1a47bfa",
+        "5f6fd1d0c1a0e45168866f83e5692c3a921c129404eba6c0d94c42df0b6f48c0",
     "server/src/collection/mcp/management/tests.rs":
         "71b8839ee5a060dc79cf881276dd4782ed854e8ab87e359c591874d563f2d163",
     "server/src/mcp_service/management_tests.rs":
@@ -1769,10 +1827,10 @@ PUBLIC_ARTIFACTS = {
     "docs/process/review-log/2026-12/18/mcp-empty-cards.md":
         "215d05c5865eec5963305f0fb9a7b51daec19d7230350ff555959ad9f06b9f46",
     "specs/servers/meguri-sync-web.md":
-        "27b4001925551a89a93782a6343364fd88be6289827f3f01a3aa1c8f6c981d0a",
+        "d9004a25ede1dc8fadf28894c7eb3065aa1f9dd0c08978c3d3478e0a9f2f22c1",
     # Complete-content PUBLIC review: diag_review, 2026-11-26.
     "specs/servers/meguri-collection-mcp.md":
-        "cbd044280d8f54a0dcf66cff53fc179175f4f69a4e39315eef172e4ad5a2f57b",
+        "9cf45659cfb221cdcc0b62bc5eda0b29ee45dfc6e5ac518ca040a09ddf5e5b4b",
     "docs/plans/2026-11-22-1323-feat-mcp-note-attachments-plan.md":
         "81191321d7af0a18c682b5bff490ea26beea3ccfa4ce1ad28b53f38dcc5f1adb",
     "specs/conformance/meguri-sync-server.md":
@@ -1839,8 +1897,6 @@ PUBLIC_ARTIFACTS = {
         'dbe717cde0b794b08a2fd368b90d75a4a7c9bc626c87de3dd4b7c1d04d22c89d',
     'server/src/httpapi/ingress.rs':
         'aaee8e568d0a2c915288942b847f45ec262874d13887ce2911bbe0dac4f39ef6',
-    'server/src/httpapi/mod.rs':
-        '352a4c8f2f670e785d497e270a2abde0db60876639d6e334be4b4e3a37a56aa5',
     'server/src/httpapi/tests.rs':
         'f6e193174ee7710b04e5cfc01813506a992cc5e930532e3d42b1aa788385d4d7',
     'server/src/storage/schema.sql':
@@ -1920,7 +1976,6 @@ PUBLIC_ARTIFACTS = {
     'core/crates/meguri-host/src/provider_bootstrap.rs': '038e6199bd9e9d63e307023e182caa3632ace08fee94c21563e61854357553bd',
     'core/crates/meguri-host/Cargo.toml': 'ef2e5f907851eb4d19984c899516e6affe5444516b59d245f4501dde2b744a73',
     'core/crates/meguri-host/examples/real_server_provider.rs': '30c41dac4cce43053fbabf3654565584fe6ebb3a8054c8660b1a8c4695d51ea5',
-    'server/tools/package-smoke.mjs': '8a4ac4d7a54677a9fee3f64c4132de34e088d2f514c74c16083dbe9236ac456b',
     'tools/mg.d/meguri-provider-test.sh': 'bf637fbb25533a5cb354c079f4ee89d1518693e8e3b47c4c6d12b5c5467921f0',
     'tools/mg.d/meguri-native-provider.sh': '054b3eddd84f0d3f58a46075d4b0181a610a13ae728b87cfeda2ed09c779e94d',
     # Independent full-file review in cleanroom/20261125T093743Z-19179.

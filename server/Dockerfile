@@ -3,6 +3,9 @@
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS web
 WORKDIR /source/server/web
 COPY server/web/ ./
+COPY app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/ /source/app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/
+COPY specs/licenses/jquery-3.7.1-LICENSE.txt /source/specs/licenses/jquery-3.7.1-LICENSE.txt
+ENV MEGURI_CARD_ASSET_ROOT=/source
 RUN node -e 'if (process.version !== "v26.13.1" || process.release.lts !== "Lithium") process.exit(1)' \
  && npm ci --ignore-scripts --no-audit --no-fund --engine-strict --fetch-retries=0 \
  && mkdir /web-evidence \
@@ -37,6 +40,11 @@ ENV RUSTUP_TOOLCHAIN=1.99.0 MEGURI_WEB_PREPARED_DIR=/prepared CARGO_NET_RETRY=0
 WORKDIR /source
 COPY core/Cargo.toml core/rust-toolchain.toml core/
 COPY core/crates/meguri-model/ core/crates/meguri-model/
+COPY core/crates/meguri-sched/ core/crates/meguri-sched/
+COPY core/crates/meguri-storage/ core/crates/meguri-storage/
+COPY core/crates/meguri-search/ core/crates/meguri-search/
+COPY core/crates/meguri-template/ core/crates/meguri-template/
+COPY core/crates/meguri-text/ core/crates/meguri-text/
 COPY server/Cargo.toml server/Cargo.lock server/rust-toolchain.toml server/build.rs server/
 COPY server/src/ server/src/
 COPY server/web/ server/web/
@@ -74,6 +82,7 @@ RUN set -eu; \
 COPY server/LICENSE /runtime/usr/share/meguri-sync/licenses/server-MIT.txt
 COPY server/web/LICENSE /runtime/usr/share/meguri-sync/licenses/web-MIT.txt
 COPY server/web/THIRD_PARTY_NOTICES.txt /runtime/usr/share/meguri-sync/licenses/imported-components.txt
+COPY specs/render/unicode-data-LICENSE.txt /runtime/usr/share/meguri-sync/licenses/unicode-data-LICENSE.txt
 COPY server/web/upstream-records.json /runtime/usr/share/meguri-sync/upstream-records.json
 COPY server/NOTICE /runtime/usr/share/meguri-sync/NOTICE
 RUN cp -R /evidence/. /runtime/usr/share/meguri-sync/ \

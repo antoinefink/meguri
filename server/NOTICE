@@ -14,6 +14,14 @@ Recipients may obtain this source from this image without network access, use
 it, and modify it under MIT. Third-party license terms and generated notices
 remain unchanged.
 
+The independently authored meguri-sched, meguri-storage, meguri-search,
+meguri-template and meguri-text files are also licensed under MIT, and
+covered-source.tar includes their source on the same terms.
+
+meguri-template includes derived Unicode 10.0 mark tables. The complete
+Unicode notice is in licenses/unicode-data-LICENSE.txt and accompanies the
+tables in covered-source.tar as specs/render/unicode-data-LICENSE.txt.
+
 priority-queue 2.7.0, a transitive dependency of fsrs 6.6.2, is selected under
 MPL-2.0 from its LGPL-3.0-or-later OR MPL-2.0 license choice. Obtain its complete,
 unmodified source by downloading and extracting this crate archive:
