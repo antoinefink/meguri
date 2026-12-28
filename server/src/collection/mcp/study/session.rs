@@ -170,10 +170,14 @@ pub(crate) struct Sessions(pub Mutex<BTreeMap<String, Session>>);
 const SESSION_COPIES: usize = 4;
 impl Sessions {
     pub fn lock(&self) -> Result<std::sync::MutexGuard<'_, BTreeMap<String, Session>>> {
-        let mut m = self
-            .0
-            .lock()
-            .map_err(|_| Error::new("storage_unavailable"))?;
+        // Native sync takes this lock too. Sessions are disposable, so a study
+        // panic forgets them instead of failing every later sync.
+        let mut m = self.0.lock().unwrap_or_else(|poisoned| {
+            let mut m = poisoned.into_inner();
+            m.clear();
+            self.0.clear_poison();
+            m
+        });
         m.retain(|_, s| s.touched.elapsed() < Duration::from_secs(1800));
         Ok(m)
     }
@@ -215,6 +219,20 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_study_panic_never_fails_the_next_native_delivery() {
+        let sessions = Sessions::default();
+        let session = Session::new("g", 0, [0; 32], Value::Null, 0, 0).unwrap();
+        Sessions::insert(&mut sessions.lock().unwrap(), "account", session);
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = sessions.lock().unwrap();
+            panic!("synthetic study panic");
+        }))
+        .unwrap_err();
+        sessions.delivered("account", None).unwrap();
+        assert!(sessions.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn global_budget_reserves_copies_and_keeps_the_replacement_session() {

@@ -269,8 +269,9 @@ impl CardProjection {
             note_id: row.get("nid")?,
             deck_id: row.get("did")?,
             ordinal: row.get("ord")?,
-            kind: row.get("type")?,
-            queue: row.get("queue")?,
+            // An unknown value fails this card alone, never the whole page.
+            kind: row.get("type").unwrap_or(i64::MIN),
+            queue: row.get("queue").unwrap_or(i64::MIN),
         })
     }
     fn card(self) -> Result<Card> {
@@ -290,7 +291,7 @@ impl Candidate {
         Ok(Self {
             stored: CardProjection::read(row)?,
             original_deck: row.get("odid")?,
-            flags: row.get("flags")?,
+            flags: row.get("flags").unwrap_or(0),
         })
     }
 }
@@ -462,9 +463,11 @@ impl Backend {
                     Candidate::read,
                 ).optional().map_err(sql_error)?;
                 let Some(candidate)=candidate else {return Ok(result);};
-                let card=candidate.stored.card()?;
+                let recognized=CardState::stored(candidate.stored.kind,candidate.stored.queue).ok();
+                let card=Card {id:candidate.stored.id,nid:candidate.stored.note_id,did:candidate.stored.deck_id,
+                    ord:candidate.stored.ordinal,state:recognized.unwrap_or(CardState::New)};
                 if deck.is_none_or(|d|d==if candidate.original_deck!=0 {candidate.original_deck}else{card.did})
-                    && input.state.is_none_or(|state|state==card.state) && (!input.flagged || candidate.flags&7!=0)
+                    && input.state.is_none_or(|state|Some(state)==recognized) && (!input.flagged || candidate.flags&7!=0)
                     && (match study_deck {
                         Some(d) => match study_membership.entry(card.did) {
                             Entry::Occupied(entry) => *entry.get(),
@@ -473,6 +476,7 @@ impl Backend {
                         None => true,
                     }) {
                     let projected = match project_candidate(c,&card,&input,query.as_ref(),&mut work) {
+                        Ok(CandidateProjection::Matched(_)) if recognized.is_none() => CandidateProjection::Matched(unavailable_row(&card,"Its scheduling state is not recognized. Open it in a synced app.")),
                         Err(e) if projection::is_content_error(&e) => CandidateProjection::Matched(unavailable_row(&card,"Its content could not be inspected and was not searched. Open it in a synced app.")),
                         other => other?,
                     };

@@ -424,6 +424,12 @@ async fn state_filters_are_disjoint_and_bind_sparse_continuations_before_text_pr
         let d=data(&h,&cookie,id,"detail",json!({"card_id":cid.to_string()})).await;
         assert_eq!(d["card"]["state"],state);assert_eq!(d["lapses"],0);assert!(d["card_revision"].is_string());
     }
+    // A state this server does not know hides that card's content, not the page.
+    db.execute("UPDATE cards SET type=9,queue='synthetic' WHERE id=?1",[source]).unwrap();
+    let p=page(&h,&cookie,id,json!({})).await;let rows=p["cards"].as_array().unwrap();
+    assert_eq!(rows.len(),9);
+    assert_eq!(rows.iter().filter(|row|row["unavailable"].is_string()).map(|row|row["card_id"].as_str().unwrap()).collect::<Vec<_>>(),[source.to_string()]);
+    assert_eq!(page(&h,&cookie,id,json!({"state":"new"})).await["cards"].as_array().unwrap().len(),2);
     db.execute("DELETE FROM cards WHERE id=?1",[source]).unwrap();
     for (state,count) in [("new",2),("learning",2),("review",1),("suspended",1),("buried",2)] {
         let p=page(&h,&cookie,id,json!({"state":state,"deck_id":"1","query":"STATE QUERY","field":"Example"})).await;

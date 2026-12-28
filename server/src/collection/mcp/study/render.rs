@@ -322,11 +322,11 @@ fn input_over_budget(
                     } else {
                         f.get(key).map_or(0, str::len)
                     };
-                    n.saturating_add(
-                        bytes
-                            .saturating_add(256)
-                            .saturating_mul(1 + filters.len().saturating_mul(16)),
-                    )
+                    let mut growth = 1 + filters.len().saturating_mul(16);
+                    if filters.iter().any(|f| f == "cloze") {
+                        growth = growth.max(cloze_growth(f.get(key).unwrap_or("")));
+                    }
+                    n.saturating_add(bytes.saturating_add(256).saturating_mul(growth))
                 }
                 _ => n,
             })
@@ -337,6 +337,28 @@ fn input_over_budget(
         .saturating_add(css.len().saturating_mul(2))
         .saturating_add(extra_bytes)
         > MAX_HTML
+}
+
+/// Each open cloze on the front encodes everything below it again, about six
+/// bytes for a punctuation character and then three times more per level
+/// (`render/cloze` C12, at most ten levels). The renderer has no cap of its own
+/// and the size check follows it, so refuse hostile nesting before rendering.
+fn cloze_growth(field: &str) -> usize {
+    let bytes = field.as_bytes();
+    let (mut at, mut open, mut deepest) = (0usize, 0u32, 0u32);
+    while at < bytes.len() {
+        if bytes[at..].starts_with(b"{{c") {
+            open += 1;
+            deepest = deepest.max(open);
+            at += 3;
+        } else if bytes[at..].starts_with(b"}}") {
+            open = open.saturating_sub(1);
+            at += 2;
+        } else {
+            at += 1;
+        }
+    }
+    if deepest < 2 { 1 } else { 8 * 3usize.pow(deepest.min(10) - 1) }
 }
 
 fn fallback(fields: &str) -> Sides {

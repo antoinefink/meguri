@@ -385,6 +385,7 @@ async fn handle(State(service): State<Arc<Service>>, request: Request) -> Respon
     }
     secure(response)
 }
+const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 #[derive(Clone)]
 struct CardFrameDocument;
 
@@ -403,6 +404,10 @@ fn web_asset(parts: &axum::http::request::Parts) -> Option<Response> {
     });
     response.headers_mut().insert("content-type", asset.content_type.parse().unwrap());
     response.headers_mut().insert("content-length", asset.bytes.len().into());
+    // Public library bytes named by their own digest: 12 MB, so keep them.
+    if asset.path.starts_with("/assets/card-math-") {
+        response.headers_mut().insert("cache-control", IMMUTABLE.parse().expect("static header"));
+    }
     if asset.path == crate::webassets::CARD_FRAME_PATH {
         response.extensions_mut().insert(CardFrameDocument);
     }
@@ -414,12 +419,12 @@ fn secure(mut response: Response) -> Response {
         ("referrer-policy", "no-referrer"),
         (
             "content-security-policy",
-            "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src 'self'",
+            "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; frame-src 'self'; media-src 'self' blob:",
         ),
         ("x-frame-options", "DENY"),
         ("x-content-type-options", "nosniff"),
     ] {
-        if name != "cache-control" || response.headers().get("cache-control").is_none_or(|v|v!="private, no-store") {
+        if name != "cache-control" || response.headers().get("cache-control").is_none_or(|v|v!="private, no-store" && v!=IMMUTABLE) {
             response.headers_mut().insert(name, value.parse().expect("static header"));
         }
     }

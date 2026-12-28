@@ -579,3 +579,21 @@ fn invalid_type_markers_show_shared_warning_and_no_answer_input() {
             .contains("[[type:")
     );
 }
+
+#[test]
+fn hostile_cloze_nesting_falls_back_before_the_renderer_multiplies_it() {
+    let nested = |depth: usize, text: &str| {
+        format!("{}{text}{}", "{{c1::".repeat(depth), "}}".repeat(depth))
+    };
+    let render = |front: &str| {
+        let f = Fixture::new(front, "", "{{cloze:Front}}", "{{cloze:Front}}", true);
+        f.render()["question_html"].as_str().unwrap().to_owned()
+    };
+    // About 1 GB of front markup if it were rendered first.
+    let started = std::time::Instant::now();
+    assert!(render(&nested(10, &"&".repeat(20_000))).starts_with("<p>This card is too large"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    // Ordinary nesting and long single clozes still render.
+    assert!(render(&nested(3, "synthetic answer")).contains("class=\"cloze\""));
+    assert!(render(&format!("{} {}", nested(1, "one"), "text ".repeat(4_000))).contains("class=\"cloze\""));
+}

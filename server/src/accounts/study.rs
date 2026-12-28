@@ -362,20 +362,29 @@ impl Service {
                 }
                 check(&root, &original, epoch, &generation)?;
                 if let Some((receipt, digest)) = &receipt {
-                    journal.prepare(
-                        &id,
-                        &generation,
-                        receipt,
-                        digest,
-                        now,
-                        changes,
-                        study::compact(&value),
-                    )?;
-                    // Authority can expire while the FULL-synchronous intent lands.
-                    check(&root, &original, epoch, &generation)?;
+                    let sealed = journal
+                        .prepare(
+                            &id,
+                            &generation,
+                            receipt,
+                            digest,
+                            now,
+                            changes,
+                            study::compact(&value),
+                        )
+                        // Authority can expire while the FULL-synchronous intent lands.
+                        .and_then(|()| check(&root, &original, epoch, &generation));
+                    if let Err(error) = sealed {
+                        // Nothing was committed. Withdraw the intent now: it
+                        // fences native sync, which must not wait for study.
+                        let _ = tx.rollback();
+                        let _ = journal.reconcile(&c, &id, &generation);
+                        return Err(error);
+                    }
                 }
                 if tx.commit().is_err() {
                     sessions.lock()?.remove(&id);
+                    let _ = journal.reconcile(&c, &id, &generation);
                     return Err(Error::new("storage_unavailable"));
                 }
                 // Publish volatile effects immediately after a proven collection
@@ -390,7 +399,12 @@ impl Service {
                     }
                 }
                 if let Some((receipt, _)) = &receipt {
-                    journal.complete(&id, &generation, receipt, &study::compact(&value))?;
+                    if journal
+                        .complete(&id, &generation, receipt, &study::compact(&value))
+                        .is_err()
+                    {
+                        journal.reconcile(&c, &id, &generation)?;
+                    }
                 }
                 check(&root, &original, epoch, &generation)?;
                 Ok(Work::Json(value))
@@ -457,13 +471,15 @@ fn media_type(name: &str) -> Result<&'static str> {
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     Ok(match ext.as_str() {
         "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
+        "jpg" | "jpeg" | "jfif" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
         "avif" => "image/avif",
         "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
         "mp3" => "audio/mpeg",
-        "ogg" | "oga" => "audio/ogg",
+        "ogg" | "oga" | "opus" => "audio/ogg",
         "wav" => "audio/wav",
         "m4a" => "audio/mp4",
         "flac" => "audio/flac",

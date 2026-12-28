@@ -648,7 +648,7 @@ async fn study_frame_is_the_only_frameable_document_and_has_no_account_binding()
     }
     let deck = h.get("/study/deck?id=opaque%20deck", None).await;
     assert_eq!(deck.status(), 200); headers(&deck);
-    assert!(deck.headers()["content-security-policy"].to_str().unwrap().contains("frame-src 'self'"));
+    assert!(deck.headers()["content-security-policy"].to_str().unwrap().contains("frame-src 'self'; media-src 'self' blob:"));
     for path in ["/study/deck?id=", "/study/deck?other=x", "/study/deck?id=x&id=y", "/study?x=1"] {
         failure(h.get(path, None).await, 404, "route_not_found").await;
     }

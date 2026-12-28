@@ -103,6 +103,9 @@ impl Cursor {
             let mut c = open_metadata(root)?;
             let tx = c.transaction()?;
             eligible(&tx, &id, epoch)?;
+            // Study leaves no intent behind while its request runs under this
+            // same barrier. Settle one that outlived its request, or keep it.
+            super::study::recovery::settle(root, &id, epoch)?;
             // An unresolved collection intent can still need its safety point,
             // regardless of the advertised expiry. Never expire that evidence.
             journal::check_account(&root.state().join("mcp-operations.sqlite"), &id)?;
@@ -293,6 +296,23 @@ mod tests {
         assert!(super::super::study::recovery::check(&path,&f.account).is_err());
         assert_eq!(journal.replay(&f.account,"generated-generation","pending",b"digest").unwrap_err().code,"storage_unavailable");
         drop(publication);
+    }
+
+    #[tokio::test]
+    async fn sweep_settles_an_abandoned_study_intent_that_would_block_native_sync() {
+        let f=Fixture::new().await;
+        let root=f.root();
+        let path=root.state().join("study.sqlite");
+        let metadata=storage::inspect(root.database()).unwrap();
+        let epoch=storage::reset::epoch(&metadata,&f.account).unwrap();
+        let generation=super::super::study::recovery::generation(&root,&f.account,epoch).unwrap();
+        let journal=super::super::study::recovery::Journal::open(&path).unwrap();
+        journal.prepare(&f.account,&generation,"abandoned",b"digest",1_800_000_000_000,vec![],serde_json::Value::Null).unwrap();
+        drop(journal);
+        let fence=||journal::check_account(&root.state().join("mcp-operations.sqlite"),&f.account);
+        assert!(fence().is_err());
+        Cursor::default().sweep(&f.service).await.unwrap();
+        fence().unwrap();
     }
 
     #[tokio::test]

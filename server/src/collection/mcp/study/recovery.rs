@@ -292,6 +292,21 @@ pub(crate) fn check(path: &Path, account: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Background recovery of an intent whose request already ended. The caller
+/// holds the account's publication barrier, so no study write is in flight.
+/// Native sync never waits for a restart or another study visit to continue.
+pub(crate) fn settle(root: &crate::DataRoot, account: &str, epoch: i64) -> Result<()> {
+    let path = root.state().join("study.sqlite");
+    if check(&path, account).is_ok() {
+        return Ok(());
+    }
+    let journal = Journal::connect(&path, std::time::Duration::ZERO)?;
+    let current = generation(root, account, epoch)?;
+    let collection = root.collection_path(account)?;
+    let _pin = root.pin_collection(&collection)?;
+    let c = crate::collection::schema::open_mcp(&collection, false)?;
+    journal.reconcile(&c, account, &current)
+}
 pub(crate) fn purge(path: &Path, account: &str) -> Result<()> {
     if !path.try_exists()? {
         return Ok(());
@@ -335,22 +350,31 @@ pub(crate) fn startup(root: &crate::DataRoot) -> Result<()> {
         if crate::crypto::bearer(&account).is_err() {
             continue;
         }
-        let Some(_) = crate::accounts::read_account(&metadata, &account)? else {
-            purge(&root.state().join("study.sqlite"), &account)?;
-            continue;
-        };
-        let epoch = crate::storage::reset::admitted_epoch(&metadata, &account)?;
-        let current = generation(root, &account, epoch)?;
-        if old != current {
-            journal.0.execute(
-                "DELETE FROM study_receipts WHERE account=?1 AND generation=?2",
-                params![account, old],
-            )?;
-        } else {
-            let c = crate::collection::schema::open_mcp(&root.collection_path(&account)?, false)?;
-            // Failure leaves a durable account fence. Other accounts may start.
-            let _ = journal.reconcile(&c, &account, &current);
-        }
+        // Failure leaves a durable account fence, which the background sweep
+        // tries again. It never keeps the server or other accounts from starting.
+        let _ = recover(root, &journal, &metadata, &account, &old);
     }
     Ok(())
+}
+fn recover(
+    root: &crate::DataRoot,
+    journal: &Journal,
+    metadata: &Connection,
+    account: &str,
+    old: &str,
+) -> Result<()> {
+    if crate::accounts::read_account(metadata, account)?.is_none() {
+        return purge(&root.state().join("study.sqlite"), account);
+    }
+    let epoch = crate::storage::reset::admitted_epoch(metadata, account)?;
+    let current = generation(root, account, epoch)?;
+    if old != current {
+        journal.0.execute(
+            "DELETE FROM study_receipts WHERE account=?1 AND generation=?2",
+            params![account, old],
+        )?;
+        return Ok(());
+    }
+    let c = crate::collection::schema::open_mcp(&root.collection_path(account)?, false)?;
+    journal.reconcile(&c, account, &current)
 }
