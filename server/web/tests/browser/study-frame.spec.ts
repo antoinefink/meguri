@@ -175,6 +175,24 @@ test("reviewExtra runs in authored order before the question, stays after qa thr
   expect(await page.locator("#rx").count()).toBe(0);
 });
 
+test("scripts that a proxy adds to the document are not run as the card's", async ({ page }) => {
+  const added = `<script>window.syntheticAdded=(window.syntheticAdded||0)+1;</script><script type="module" src="https://outside.invalid/analytics.js"></script>`;
+  await page.route("**/study/card-frame", async route => {
+    const response = await route.fetch(), body = await response.text();
+    await route.fulfill({ response, body: body.replace("</body>", () => added + "</body>") });
+  });
+  await open(page);
+  const extra = '<div id="rx"></div><script>document.getElementById("rx").textContent="ran";</script>';
+  await show(page, '<p id="added"></p><script>$("#added").text(String(window.syntheticAdded));</script>', "question", "", [], extra);
+  // The browser ran the inline one once, with the document. The card's own still run.
+  await expect(card(page).locator("#added")).toHaveText("1");
+  await expect(card(page).locator("#rx")).toHaveText("ran");
+  await show(page, "<p>Synthetic answer</p>", "answer");
+  expect(await page.evaluate(() => window.__studyFrameTest.events.map(event => event.data.m))).toEqual(["ready", "shown", "shown"]);
+  await show(page, '<script src="https://outside.invalid/card.js"></script>');
+  await expect.poll(() => page.evaluate(() => window.__studyFrameTest.events.some(event => event.data.m === "blocked_remote"))).toBe(true);
+});
+
 test("reviewExtra uses the same isolated authority and rejects a non-string wire value", async ({ page }) => {
   const escaped: string[] = [];
   await page.route("https://outside.invalid/**", route => { escaped.push(route.request().url()); return route.abort(); });

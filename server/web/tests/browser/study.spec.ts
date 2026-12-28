@@ -1422,6 +1422,55 @@ test("the overview states today's work in one line of ordinary text", async ({ p
   await expect(summary).toBeVisible(); expect(await summary.evaluate(node => getComputedStyle(node).fontSize)).toBe("16px");
   await expect(page.getByRole("button", { name: "Study", exact: true })).toHaveCount(1);
 });
+test("a card with its own play button gets no second one, and the menu pauses", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!), value = audible("1");
+  value.question_html += '<a class="replay-button" href=# data-side="question" data-audio-index="0" aria-label="Play audio">Play</a>';
+  state.head = head([value]); await mockAudio(page); await start(page);
+  await expect.poll(() => page.evaluate(() => window.__studyAudio.played)).toEqual(["q1-first"]);
+  await expect(page.frameLocator("iframe").getByLabel("Play audio")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Play audio", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Pause audio 5", exact: true }).click();
+  expect(await page.evaluate(() => window.__studyAudio.players[0]!.paused)).toBe(true);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Replay audio R", exact: true })).toBeEnabled();
+  await expect(page.getByRole("menuitem", { name: /^Pause audio/ })).toHaveCount(0);
+});
+test("blocked autoplay offers a play button when the card's are hidden", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!); state.settings.show_play_buttons = false; state.head = head([audible("1")]);
+  await mockAudio(page);
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const play = window.Audio.prototype.play; let blocked = true;
+    window.Audio.prototype.play = function () { if (blocked) { blocked = false; return Promise.reject(new DOMException("Synthetic", "NotAllowedError")); } return play.call(this); };
+  });
+  await start(page);
+  const button = page.getByRole("button", { name: "Play audio", exact: true }); await expect(button).toBeVisible();
+  await button.click(); await expect.poll(() => page.evaluate(() => window.__studyAudio.played)).toEqual(["q1-first"]);
+  await expect(button).toHaveCount(0);
+});
+test("a card reduced to its text keeps a play button outside it", async ({ page, baseURL }) => {
+  const state = await fixture(page, baseURL!), value = audible("1"); value.audio.autoplay = false;
+  value.question_html += '<a class="replay-button" href=# data-side="question" data-audio-index="0" aria-label="Play audio">Play</a>';
+  state.head = head([value]); await mockAudio(page);
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    // Break the first two documents; the third shows the card's text.
+    const Channel = window.MessageChannel; let broken = 0;
+    window.MessageChannel = class extends Channel {
+      constructor() {
+        super(); const port = this.port1;
+        port.addEventListener("message", event => {
+          if (event.data?.m === "ready" && broken < 2) { broken++; event.stopImmediatePropagation(); port.dispatchEvent(new MessageEvent("messageerror")); }
+        });
+      }
+    };
+  });
+  await page.goto("/study"); await page.getByRole("button", { name: "Study", exact: true }).click();
+  await expect(page.getByText("This card could not be displayed normally. Showing its text.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Play audio", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__studyAudio.played)).toEqual(["q1-first"]);
+});
 test("card audio really plays under the page policy", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); state.head = head([audible("1"), card("2")]);
   // 0.2 s of silence: 8 kHz, mono, 8 bit.

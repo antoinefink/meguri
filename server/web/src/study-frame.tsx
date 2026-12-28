@@ -16,6 +16,8 @@ export interface StudyFrameProps {
   media: (name: string) => Promise<Blob>;
   onMessage: (message: FromFrame) => void;
   onFailure: () => void;
+  /** The frame now shows the card's text only, without its controls. */
+  onPlain: () => void;
 }
 const route = "/study/card-frame";
 /** Decoding a large image on a phone can take several hundred milliseconds.
@@ -54,7 +56,7 @@ export function StudyFrame(props: StudyFrameProps) {
       if (!current()) return;
       discard(); failures++;
       if (fallback) { setUnreadable(true); latest.current.onFailure(); return; }
-      if (failures >= 2) { fallback = true; cache.clear(); setPlain(true); }
+      if (failures >= 2) { fallback = true; cache.clear(); setPlain(true); latest.current.onPlain(); }
       navigate();
     }
     function navigate() {
