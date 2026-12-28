@@ -12,6 +12,7 @@ Two separate read-only agents reviewed `9a39efc8`. The implementing session read
 
 - Security and correctness: no authority bypass, and no key that outlives its revocation. A data reset or backup restore during a call answered 401 for a key that still worked; it is now a conflict. Revoking a key while the page asked for proof dropped the pending creation; rows now wait. Last use was recorded for a refused write only with logging on; it is now always recorded.
 - Documentation and privacy: `store_media` saves without a preview, `recover-admin` keeps keys, and an older release cannot end them. The README and contract now say so.
+- CodeRabbit: the contract said that every listed event ends work in progress. It now names those that do.
 
 ## Verification
 
@@ -19,4 +20,4 @@ This cloud machine needs its own certificate authority inside the tool images. T
 
 - Server: 131 focused tests on the first draft (three test mistakes, corrected), then 65 authority and API tests, and 8 key and API tests on the final code. The full suite runs in GitHub Actions.
 - Worker: its 393 Rust tests passed.
-- Browser: the real-server suite passed 171 of 172. The remaining test counted two cards on Connection; it now expects the third, and the suite was repeated. The new test creates two keys, calls the API with them, changes the password and revokes one, with axe checks at 1280, 390 and 320 px.
+- Browser: the first real-server run passed 171 of 172. The remaining test counted two cards on Connection and now expects the third. The repeated run on the final code passed all 172. The new test creates two keys, calls the API with them, changes the password and revokes one, with axe checks at 1280, 390 and 320 px.

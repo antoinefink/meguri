@@ -225,7 +225,7 @@ curl -X POST "$ORIGIN/api/v1/get_deck_tree" -H "Authorization: Bearer $KEY"
 
 `$ORIGIN/api/v1/openapi.json` describes all of them for tools that import OpenAPI. `create_note`, `edit_note` and `store_media` save at once, and `prepare_media_upload` only prepares an upload. Other changes return a preview with a `plan_id`; send it to `apply_changes` with a `request_id` of your own to commit it. Failures have an HTTP error status and `{"error":{"code","message"}}`. On 503 `busy`, wait a second and try again. MCP clients that accept a fixed bearer can use the same key at `/mcp`.
 
-- A key keeps working after a password change, **Sign out everywhere** and a restart, until you revoke it. Previews, cursors and downloads that were in progress must be started again. Disabling or deleting the account and an offline safety restore end its keys.
+- A key keeps working after a password change, **Sign out everywhere** and a restart, until you revoke it. Previews, cursors and downloads that were in progress may have to be started again. Disabling or deleting the account and an offline safety restore end its keys.
 - A Read key can download the whole collection. Give each application its own key, keep keys out of URLs and web pages, and use the API from servers, scripts or native applications: it sends no CORS headers.
 - API and MCP requests share twelve slots. Device sync has priority over both.
 - `recover-admin` keeps API keys too. If someone else may have had access to the account, also revoke its keys.
