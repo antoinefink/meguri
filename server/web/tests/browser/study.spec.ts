@@ -5,6 +5,7 @@ import { test, expect } from "@playwright/test";
 import type { Page, TestInfo } from "@playwright/test";
 import type { Action, AnswerRequest, Head, Overview, Recovery, Started, StudyCard, SyncedSettings, ToFrame } from "../../src/study-types";
 import type { BrowseDetail } from "../../src/api";
+import { accountMenu, openAccountMenu } from "./navigation";
 const now = Date.UTC(2026, 11, 24, 12);
 const settings: SyncedSettings = { show_play_buttons: true, interrupt_audio: true, learn_ahead_minutes: 20, rollover_hour: 4 };
 function card(id: string): StudyCard {
@@ -525,11 +526,10 @@ for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 900 }); await fixture(page, baseURL!); await page.goto("/");
     await expect(page).toHaveURL(/\/study$/); await expect(page.getByText("6 cards in 1 deck · about 3 min", { exact: true })).toBeVisible();
     const nav = page.getByRole("navigation", { name: "Account", exact: true }); await expect(nav.getByRole("link").first()).toHaveText("Study");
-    if (width === 390) {
-      await expect(nav.getByRole("link")).toHaveText(["Study", "Collection", "Browse", "Connection", "Security"]);
-      await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      const tops = await nav.getByRole("link").evaluateAll(links => links.map(link => link.getBoundingClientRect().top));
-      expect(tops).toEqual(Array(5).fill(tops[0]));
+    if (width < 1280) {
+      await expect(nav.getByRole("link")).toHaveText(["Study", "Browse"]);
+      await openAccountMenu(page); await expect(page.getByRole("group", { name: "Signed-in account", exact: true }).getByRole("link")).toHaveText(["Collection", "Connection", "Security"]);
+      await capture(page, info, `account-menu-${width}`); await page.keyboard.press("Escape");
     }
     await capture(page, info, `study-${width}`);
     const grid = page.getByRole("grid"); await grid.focus(); await page.keyboard.press("ArrowLeft"); await expect(page.getByRole("status").filter({ hasText: "reviews" })).toBeVisible(); await page.keyboard.press("Escape");
@@ -796,6 +796,30 @@ test("reopening unresolved custom study retries the same increase once", async (
   expect(writes[0]!.body).toMatchObject({ generation: state.generation, deck_id: "10", custom: { kind: "more_new", count: 7 } });
   expect(state.requests.filter(item => item.name === "prepare")).toHaveLength(1);
   expect(state.customIncreases).toBe(7);
+});
+
+test("the account menu closes from anywhere, shows a pending sign-out and gives way to the sidebar", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 }); await fixture(page, baseURL!); await page.goto("/study");
+  const trigger = accountMenu(page), panel = page.getByRole("group", { name: "Signed-in account", exact: true });
+  // A press on plain text moves focus to the page and keeps the menu open.
+  await openAccountMenu(page); await panel.getByText("Signed in as").click(); await expect(panel).toBeVisible();
+  await page.keyboard.press("Escape"); await expect(panel).toHaveCount(0); await expect(trigger).toBeFocused();
+  const held = gate(); let fail = true;
+  await page.route("**/api/logout", async route => { await held.promise; if (fail) { fail = false; await route.abort("failed"); } else await route.fallback(); });
+  await openAccountMenu(page); await panel.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "Signing out…", exact: true })).toBeDisabled();
+  held.release(); await expect(page.getByRole("alert")).toBeFocused(); await expect(panel).toHaveCount(0); await expect(page).toHaveURL(/\/study$/);
+  await openAccountMenu(page); await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(trigger).toHaveCount(0); await expect(page.getByRole("navigation", { name: "Account", exact: true }).getByRole("link")).toHaveCount(5);
+  await page.setViewportSize({ width: 390, height: 844 }); await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await openAccountMenu(page); await panel.getByRole("button", { name: "Sign out", exact: true }).click(); await expect(page).toHaveURL(/\/login$/);
+});
+
+test("without Study the bar keeps Collection beside Browse", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 }); const state = await fixture(page, baseURL!); state.enabled = false; await page.goto("/"); await expect(page).toHaveURL(/\/collection$/);
+  const nav = page.getByRole("navigation", { name: "Account", exact: true });
+  await expect(nav.getByRole("link")).toHaveText(["Collection", "Browse"]); await expect(nav.getByRole("link", { name: "Collection", exact: true })).toHaveAttribute("aria-current", "page");
+  await openAccountMenu(page); await expect(page.getByRole("group", { name: "Signed-in account", exact: true }).getByRole("link")).toHaveText(["Connection", "Security"]);
 });
 
 for (const exit of ["sidebar", "cards", "back", "study", "unbury", "signout"] as const) test(`an unresolved custom request guards ${exit} without submitting again`, async ({ page, baseURL }) => {

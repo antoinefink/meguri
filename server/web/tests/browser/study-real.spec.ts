@@ -198,15 +198,19 @@ test("real Study overview, deck, card, Good, history and incremental persistence
 
     await page.goto("/study"); await expect(page).toHaveURL(/\/login$/);
     await page.getByLabel("Username", { exact: true }).fill(username);
-    await page.getByLabel("Password", { exact: true }).fill(memberPassword);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page).toHaveURL(/\/(?:collection|study)$/);
-    const me = await (await page.request.get(`${origin}/api/me`)).json() as { data: { id: string; study: boolean } };
-    expect(me.data.study, "The Rust browser fixture must enable W14 study").toBe(true);
-    const accountId = me.data.id;
     function responseFor(name: string) {
       return page.waitForResponse(response => new URL(response.url()).pathname === `/api/me/study/${name}` && response.request().method() === "POST");
     }
+    await page.getByLabel("Password", { exact: true }).fill(memberPassword);
+    const signedInOverview = responseFor("overview");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page).toHaveURL(/\/study$/);
+    // Sign-in opens Study, which reads its own overview. Let it finish, or the
+    // wait below can catch that response just as its page goes away.
+    expect(await (await signedInOverview).finished()).toBeNull();
+    const me = await (await page.request.get(`${origin}/api/me`)).json() as { data: { id: string; study: boolean } };
+    expect(me.data.study, "The Rust browser fixture must enable W14 study").toBe(true);
+    const accountId = me.data.id;
     async function data<T>(response: Response): Promise<T> {
       const requestHeaders = await response.request().allHeaders();
       expect(requestHeaders.origin === origin, "Study uses the exact configured Origin").toBe(true);
