@@ -363,8 +363,8 @@
         "sha256": "fcaffae23631773957f4737d46b8baadb8bfcc2f358c651a6ffae07b1ec687a6"
       },
       "tests/browser/study.spec.ts": {
-        "bytes": 131420,
-        "sha256": "50e254b57aba8b7e52dab3355cb78b783b4a9c9bdd61f7b3fc7b1f92b74e10d7"
+        "bytes": 131569,
+        "sha256": "f1f85c159a54626a175aa4400b4eb7155ea2aaca9d867d96b7a3c014fb72bd0a"
       },
       "tests/card-libraries.test.ts": {
         "bytes": 4999,

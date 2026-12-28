@@ -1403,11 +1403,11 @@ test("card audio really plays under the page policy", async ({ page, baseURL }) 
 });
 test("an action on an expired session leaves grading available after recovery", async ({ page, baseURL }) => {
   const state = await fixture(page, baseURL!); await start(page); state.actionGone = true;
-  await page.keyboard.press("*");
+  await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: /^Mark note/ }).click();
   await expect.poll(() => state.requests.filter(item => item.name === "resume").length).toBeGreaterThan(0);
   await expect(question(page)).toBeVisible(); await reveal(page);
   await expect(page.getByRole("button", { name: "Good, 15d", exact: true })).toBeEnabled();
-  await page.keyboard.press("3"); await expect.poll(() => state.answers.length).toBe(1);
+  await page.getByRole("button", { name: "Good, 15d", exact: true }).click(); await expect.poll(() => state.answers.length).toBe(1);
   expect(state.answers[0]!.session_id).toBe("session-two");
 });
 for (const endError of ["lost", "session_gone"] as const) test(`leaving an unanswered review works when ending it fails (${endError})`, async ({ page, baseURL }) => {
