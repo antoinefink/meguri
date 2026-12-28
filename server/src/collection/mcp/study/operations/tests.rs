@@ -336,7 +336,9 @@ fn note_bury_skips_suspended_cards_and_establishes_browser_day_marker() {
     for (id, queue) in [(100, 0), (101, -1), (102, -2), (103, -3)] {
         add_card(&c, id, 1000, 1, 0, queue, 1);
     }
-    // D7 leaves burials intact through today + 7.
+    // Buried today: D7 and D8.2 leave these intact through today + 7.
+    let earlier = NOW / 1000 - 60;
+    c.execute("UPDATE cards SET mod=?1", [earlier]).unwrap();
     setting(&c, "lastUnburied", json!(27));
     let tx = c.transaction().unwrap();
     run(
@@ -349,8 +351,8 @@ fn note_bury_skips_suspended_cards_and_establishes_browser_day_marker() {
     .unwrap();
     tx.commit().unwrap();
     assert_eq!(scalar(&c, "SELECT count(*) FROM cards WHERE queue=-3"), 3);
-    assert_eq!(scalar(&c, "SELECT mod FROM cards WHERE id=101"), 111);
-    assert_eq!(scalar(&c, "SELECT mod FROM cards WHERE id=103"), 111);
+    assert_eq!(scalar(&c, "SELECT mod FROM cards WHERE id=101"), earlier);
+    assert_eq!(scalar(&c, "SELECT mod FROM cards WHERE id=103"), earlier);
     assert_eq!(config(&c, "lastUnburied").unwrap(), Some(json!(20)));
     assert_eq!(config(&c, "localOffset").unwrap(), None);
     action(&mut c, json!({"kind":"suspend_note","note_id":"1000"})).unwrap();

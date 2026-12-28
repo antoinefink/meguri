@@ -20,7 +20,7 @@ pub(super) fn read(c: &Connection, now: i64, west: i32, generation: &str) -> Res
     let day = day::read(c, now, west)?;
     let env = Environment::read(&rows, day.today, now.div_euclid(1000), day.next_day_at)
         .map_err(storage)?;
-    let restored = day::restorations(c, day.today)?;
+    let restored = day::restorations(c, &day)?;
     let mut groups = rows
         .sched_deck_aggregates(
             day.today,

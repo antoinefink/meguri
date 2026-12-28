@@ -111,12 +111,11 @@ fn mark(c: &Connection, now: i64, id: i64, marked: bool) -> Result<()> {
         return Ok(());
     }
     let add = vec!["marked".to_owned()];
-    let (tags, registered) = write::edit_tags(
-        c,
-        &old,
-        marked.then_some(add.as_slice()),
-        (!marked).then_some(add.as_slice()),
-    )?;
+    let (tags, registered) = if marked {
+        write::append_tag(c, &old, "marked")?
+    } else {
+        write::edit_tags(c, &old, None, Some(&add))?
+    };
     let stamps = write::Stamps::read(c, now)?;
     write::register_tags(c, &registered, stamps.usn)?;
     c.execute(
@@ -128,7 +127,7 @@ fn mark(c: &Connection, now: i64, id: i64, marked: bool) -> Result<()> {
 fn queues(c: &Connection, now: i64, west: i32, cards: Vec<Card>, bury: bool) -> Result<()> {
     let today = if bury {
         let today = day(c, now, west)?.today;
-        maintain_day(c, now, today)?;
+        super::super::queue::maintain(c, now, west)?;
         Some(today)
     } else {
         None

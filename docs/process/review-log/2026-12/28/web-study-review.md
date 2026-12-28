@@ -40,6 +40,18 @@ and packaging. None found a blocker.
 - The 12 MB math file can be cached and is asked for again after a lost download.
 - Card scripts can no longer add a nested document with its own WebRTC.
 
+- Cards that a native app buried yesterday stayed hidden on the web when that app
+  synced first today: it sends the new day marker, not the restored cards. The
+  first web answer after the day changed did not count toward the daily limit or
+  bury siblings. Neither changed how native apps schedule.
+- A leech answer failed on a note with 256 or more tags. Custom study failed for
+  some deck names and created its deck with other collapsed flags than native.
+
+The scheduling reviewer compared an accepted answer with native: the same card,
+history, sibling and deck changes, with server stamps. Undo stops at rows that a
+sync has delivered or changed. On 60,000 cards the longest read held the account
+for about 0.1 s, which is how long a native sync can wait.
+
 ## Study summary
 
 The card with the large number is gone. One line of normal text sits under the
@@ -53,5 +65,6 @@ decision is in `docs/design/decisions.md`.
 - A card script can press a rating for its own card right after the member
   reveals it. W14.6 allows one grade for each reveal.
 - The frame leaves out media files over 8 MiB.
+- Review ahead, Forgotten cards and Rebuild refuse about 5,000 cards or more.
 - The two unapplied findings about the day marker remain as the pull request
   describes them. They follow the native rule.

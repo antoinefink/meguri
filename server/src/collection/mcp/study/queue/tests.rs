@@ -1476,3 +1476,73 @@ fn answer_without_burial_preserves_other_roots_storage_and_current_card() {
     assert_eq!(projection.queues[other].value().counts, counts);
     assert_eq!(projection.queues[other].current(), Some(CardId(20)));
 }
+
+/// Yesterday's sibling burial, as a native device leaves it on the server.
+fn buried_yesterday() -> (Connection, i64) {
+    let c = fixture();
+    let mut fields = DeckConfigMessage::builtin_defaults();
+    fields.bury_reviews = true;
+    preset(&c, fields);
+    let mut buried = card(&c, 10, 10, 1, CardQueue::BuriedByScheduler);
+    buried.mtime = EpochSecs(NOW / 1000 - 86_400);
+    effects::update(&c, &buried).unwrap();
+    rendering(&c, &[10]);
+    let today = i64::from(day::read(&c, NOW, 0).unwrap().today);
+    (c, today)
+}
+
+#[test]
+fn first_answer_after_rollover_counts_the_card_and_buries_its_siblings() {
+    let (c, today) = buried_yesterday();
+    setting(&c, "lastUnburied", json!(today - 1));
+    let scope = json!({"deck_id":"1"});
+    let mut slot = None;
+    let first = head(&c, NOW, 0, &scope, None, &mut slot).unwrap();
+    assert_eq!(first["cards"][0]["card_id"], "10");
+    card(&c, 11, 10, 1, CardQueue::Review);
+    let first = head(&c, NOW, 0, &scope, Some("10"), &mut slot).unwrap();
+    let request = offered(&first);
+    let result = answer(&c, NOW, 0, &scope, &request, &mut slot).unwrap();
+    assert_eq!(result["result"], "accepted");
+    let rows = BorrowedRows(&c);
+    let deck = rows.deck(DeckId(1)).unwrap().unwrap();
+    assert_eq!(deck.common.review_studied, 1);
+    assert_eq!(
+        rows.card(CardId(11)).unwrap().unwrap().queue,
+        CardQueue::BuriedByScheduler
+    );
+}
+
+#[test]
+fn a_native_day_marker_never_hides_cards_buried_before_today() {
+    let (c, today) = buried_yesterday();
+    // The device restored its own cards, then synced only the marker.
+    setting(&c, "lastUnburied", json!(today));
+    let mut buried_today = card(&c, 11, 11, 1, CardQueue::BuriedByUser);
+    buried_today.mtime = EpochSecs(NOW / 1000);
+    effects::update(&c, &buried_today).unwrap();
+    let before = exact(&c);
+    let value = overview(&c, NOW, 0, "synthetic-generation").unwrap();
+    assert_eq!(value["decks"][0]["counts"]["review"], 1);
+    assert_eq!(value["decks"][0]["buried"], 1);
+    assert_eq!(exact(&c), before);
+    start(&c, NOW, 0).unwrap();
+    let rows = BorrowedRows(&c);
+    let restored = rows.card(CardId(10)).unwrap().unwrap();
+    assert_eq!(restored.queue, CardQueue::Review);
+    assert_eq!(restored.mtime.0, NOW / 1000 - 86_400);
+    assert_eq!(
+        rows.card(CardId(11)).unwrap().unwrap().queue,
+        CardQueue::BuriedByUser
+    );
+}
+
+#[test]
+fn a_study_tag_keeps_every_other_tag_on_a_heavily_tagged_note() {
+    let c = fixture();
+    let old = (0..300).map(|n| format!("Tag{n:03}")).collect::<Vec<_>>().join(" ");
+    let (tags, registered) =
+        crate::collection::mcp::write::append_tag(&c, &format!(" {old} "), "leech").unwrap();
+    assert_eq!(tags, format!(" leech {old} "));
+    assert_eq!(registered, ["leech"]);
+}

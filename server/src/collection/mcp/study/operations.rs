@@ -129,18 +129,6 @@ fn put_config(c: &Connection, stamps: &write::Stamps, key: &str, value: &Value) 
 }
 /// D8.2: preserve restored cards' stamps; publish a marker only for a real
 /// restoration. Browser offsets and missing rollover keys are never persisted.
-fn maintain_day(c: &Connection, now: i64, today: u32) -> Result<()> {
-    if !timing::needs_unbury(timing::last_unburied(integer(c, "lastUnburied")?), today) {
-        return Ok(());
-    }
-    let changed = c.execute("UPDATE cards SET queue=CASE type WHEN 0 THEN 0 WHEN 2 THEN 2 WHEN 1 THEN CASE WHEN due>1000000000 THEN 1 ELSE 3 END WHEN 3 THEN CASE WHEN due>1000000000 THEN 1 ELSE 3 END END WHERE queue IN (-2,-3) AND type IN (0,1,2,3)", [])?;
-    if changed != 0 {
-        let stamps = write::Stamps::read(c, now)?;
-        put_config(c, &stamps, "lastUnburied", &json!(today))?;
-        stamps.save(c)?;
-    }
-    Ok(())
-}
 fn save_deck(c: &Connection, stamps: &write::Stamps, deck: &Deck) -> Result<()> {
     c.execute("INSERT INTO decks(id,name,mtime_secs,usn,common,kind) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET name=excluded.name,mtime_secs=max(decks.mtime_secs,excluded.mtime_secs),usn=excluded.usn,common=excluded.common,kind=excluded.kind",
         params![deck.id.0, deck.name, stamps.seconds, stamps.usn, deck.common.to_bytes().as_ref(), deck.kind.to_bytes().as_ref()])?;

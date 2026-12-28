@@ -115,6 +115,17 @@ pub(super) fn canonical_tags(c: &Connection, input: &[String]) -> Result<(String
     let text=if tags.is_empty() { String::new() } else { format!(" {} ",tags.join(" ")) };
     Ok((text,pending))
 }
+/// Study adds its own tag as native does: whatever number of tags the note has,
+/// and without respelling the others.
+#[cfg(meguri_native_server)]
+pub(super) fn append_tag(c: &Connection, old: &str, tag: &str) -> Result<(String,Vec<String>)> {
+    let name=registry_spelling(c,tag,&[])?.unwrap_or_else(||tag.to_owned());
+    let mut tags=tag_list(old); tags.push(name.clone());
+    let mut seen=std::collections::BTreeSet::new();
+    tags.retain(|tag|seen.insert(UniCase::new(tag.clone())));
+    tags.sort_by(|a,b|UniCase::new(a).cmp(&UniCase::new(b)));
+    Ok((format!(" {} ",tags.join(" ")),vec![name]))
+}
 pub(super) fn edit_tags(c: &Connection, old: &str, add: Option<&[String]>, remove: Option<&[String]>) -> Result<(String,Vec<String>)> {
     if add.is_none() && remove.is_none() { return Ok((old.to_owned(),Vec::new())); }
     let names=|items:&[String]| -> Result<Vec<String>> {

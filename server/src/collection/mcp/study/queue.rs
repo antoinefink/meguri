@@ -200,6 +200,10 @@ pub(super) fn start(c: &Connection, now: i64, west: i32) -> Result<()> {
     day::maintain(c, now, west)
 }
 
+pub(super) fn maintain(c: &Connection, now: i64, west: i32) -> Result<()> {
+    day::maintain(c, now, west)
+}
+
 pub(super) fn head(
     c: &Connection,
     now: i64,
@@ -275,6 +279,9 @@ pub(super) fn answer(
     // Timing/issued-offer and last-answer floors are enforced by transport
     // before entering this function. States use receipt time (W14.4).
     let chosen = meguri_sched::ops::grade_now::select(&prediction.states, rating);
+    // Counters and sibling burial read the queue, so grade the restored card.
+    day::maintain(c, now, west)?;
+    let card = day::offered(rows.card(card_id).map_err(storage)?.ok_or_else(missing)?);
     let plan = meguri_sched::answer::plan(
         &card,
         prediction.states.current,
@@ -286,7 +293,6 @@ pub(super) fn answer(
         taken,
     )
     .map_err(|_| invalid())?;
-    day::maintain(c, now, west)?;
     let buried = effects::answer(
         c,
         now,

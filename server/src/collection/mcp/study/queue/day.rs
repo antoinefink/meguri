@@ -23,15 +23,17 @@ pub(super) fn read(c: &Connection, now: i64, west: i32) -> Result<SchedDay> {
     }))
 }
 
-/// Read-only D7 postimages, also used by overview and head before start.
-pub(super) fn restorations(c: &Connection, today: u32) -> Result<Vec<Card>> {
+/// Read-only D7 postimages, also used by overview and head before start. A
+/// device that restored its own cards syncs today's marker but not the cards
+/// (D7 keeps their stamps), so a burial from before today expires here even
+/// under a current marker (D8.2).
+pub(super) fn restorations(c: &Connection, day: &SchedDay) -> Result<Vec<Card>> {
     let rows = BorrowedRows(c);
-    if !timing::needs_unbury(
+    let every = timing::needs_unbury(
         SchedConfig::new(&rows).last_unburied().map_err(storage)?,
-        today,
-    ) {
-        return Ok(Vec::new());
-    }
+        day.today,
+    );
+    let day_start = day.next_day_at - 86_400;
     let mut restored = Vec::new();
     for row in rows.cards_in_queues(&[-2, -3]).map_err(storage)? {
         let Some(queue) = timing::unburied_queue(row.card_type, row.due)
@@ -40,6 +42,9 @@ pub(super) fn restorations(c: &Connection, today: u32) -> Result<Vec<Card>> {
             continue;
         };
         if let Some(mut card) = rows.card(row.id).map_err(storage)? {
+            if !every && card.mtime.0 >= day_start {
+                continue;
+            }
             card.queue = queue;
             restored.push(card);
         }
@@ -47,11 +52,23 @@ pub(super) fn restorations(c: &Connection, today: u32) -> Result<Vec<Card>> {
     Ok(restored)
 }
 
+/// The queue an offered card is studied from. Before today's maintenance its
+/// stored queue can still be buried.
+pub(super) fn offered(mut card: Card) -> Card {
+    if matches!(card.queue.stored(), -2 | -3)
+        && let Some(queue) = timing::unburied_queue(card.card_type.stored(), i64::from(card.due))
+            .and_then(meguri_model::card::CardQueue::from_stored)
+    {
+        card.queue = queue;
+    }
+    card
+}
+
 /// D8.2: preserve restored card stamps; publish only a nonempty maintenance
 /// change. Never repair rollover or persist the browser's localOffset.
 pub(super) fn maintain(c: &Connection, now: i64, west: i32) -> Result<()> {
     let day = read(c, now, west)?;
-    let restored = restorations(c, day.today)?;
+    let restored = restorations(c, &day)?;
     if restored.is_empty() {
         return Ok(());
     }

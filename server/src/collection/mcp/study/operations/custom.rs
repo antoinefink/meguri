@@ -13,7 +13,8 @@ use meguri_model::{
 };
 use meguri_search::{
     Plan, SearchContext, SearchMode, SearchNotetypes,
-    builder::{BuiltItem, build},
+    builder::build,
+    filter_tokens::{DeckValue, Value as FilterValue},
 };
 use meguri_storage::{Cell, paging::FilteredGather};
 use serde::{Deserialize, Serialize};
@@ -209,7 +210,7 @@ pub(super) fn deck_action(c: &Connection, now: i64, west: i32, value: &Value) ->
             plan(c, &term.search, &ctx)
         })
         .collect::<Result<Vec<_>>>()?;
-    maintain_day(c, now, ctx.today)?;
+    super::super::queue::maintain(c, now, west)?;
     let stamps = write::Stamps::read(c, now)?;
     // Both terms are validated before releasing the old assignments. SQL and
     // runtime pattern failures still roll the outer guarded transaction back.
@@ -280,7 +281,7 @@ pub(super) fn run(c: &Connection, now: i64, west: i32, request: &Value) -> Resul
     supported(c, &source)?;
     let ctx = context(c, now, west)?;
     if !matches!(input, Custom::Practice {}) {
-        maintain_day(c, now, ctx.today)?;
+        super::super::queue::maintain(c, now, west)?;
     }
     if let Custom::MoreNew { count } = input {
         extend(c, now, &source, ctx.today, count)?;
@@ -303,7 +304,22 @@ pub(super) fn run(c: &Connection, now: i64, west: i32, request: &Value) -> Resul
         return Ok(scope(source.id, &input, ids));
     }
     register(c)?;
-    let literal = build(&BuiltItem::Deck(source.human_name())).map_err(|_| invalid())?;
+    // As native: a name that search cannot express literally uses deck IDs.
+    let tree = meguri_storage::paging::BorrowedRows(c)
+        .deck_rows()
+        .map_err(storage)?
+        .into_iter()
+        .filter(|d| d.id == source.id || descendant(&d.name, &source.name))
+        .map(|d| d.id)
+        .collect();
+    let item = FilterValue::Deck(DeckValue {
+        id: source.id,
+        native: source.name.clone(),
+        tree,
+    })
+    .item()
+    .ok_or_else(invalid)?;
+    let literal = build(&item).map_err(|_| invalid())?;
     let (search, order, reschedule, amount, mode) = match input {
         Custom::Ahead { days } => (
             format!("{literal} (prop:due<={days})"),
@@ -430,12 +446,15 @@ fn saved_custom(
     let mut target = if let Some(deck) = previous {
         deck
     } else {
+        let mut common = DeckCommon::default();
+        common.study_collapsed = true;
+        common.browser_collapsed = true;
         Deck {
             id: DeckId(write::allocate(c, "decks", now)?),
             name: CUSTOM_NAME.into(),
             mtime: EpochSecs(stamps.seconds),
             usn: Usn(stamps.usn),
-            common: ProtoBlob::new(DeckCommon::default()),
+            common: ProtoBlob::new(common),
             kind: ProtoBlob::new(DeckKindMessage::new(DeckKind::Filtered(
                 FilteredDeck::default(),
             ))),

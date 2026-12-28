@@ -52,7 +52,7 @@ pub(super) fn run(c: &Connection, now: i64, west: i32, changes: &Value) -> Resul
         stamps.save(c)?;
     }
     if rollover {
-        maintain_day(c, now, day(c, now, west)?.today)?;
+        super::super::queue::maintain(c, now, west)?;
     }
     read(c)
 }

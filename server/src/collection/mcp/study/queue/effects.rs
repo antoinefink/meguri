@@ -221,8 +221,7 @@ pub(super) fn answer(
             .split_whitespace()
             .any(|t| unicase::UniCase::new(t) == unicase::UniCase::new("leech"))
         {
-            let (tags, registered) =
-                write::edit_tags(c, &note.tags, Some(&["leech".into()]), None)?;
+            let (tags, registered) = write::append_tag(c, &note.tags, "leech")?;
             if tags != note.tags {
                 c.execute(
                     "UPDATE notes SET tags=?1,mod=max(mod,?2),usn=?3 WHERE id=?4",

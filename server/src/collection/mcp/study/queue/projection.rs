@@ -73,7 +73,7 @@ impl Projection {
             })
             .collect::<Vec<_>>();
         states::validate_homes(&rows, &all_decks)?;
-        let restored = day::restorations(c, day.today)?;
+        let restored = day::restorations(c, &day)?;
         let mut queues = Vec::new();
         if practice {
             let selected = scope["ids"].as_array().ok_or_else(invalid)?;
@@ -340,6 +340,9 @@ impl Projection {
             let card = rows.card(entry.id).map_err(storage)?.ok_or_else(missing)?;
             let prediction = states::Prediction::read(c, &card, now, self, west)?;
             let mut value = super::super::render::card(c, &card, now)?;
+            // Tokens and markup bind the stored card; predict from what an
+            // accepted answer will grade.
+            let card = day::offered(card);
             let mut labels = serde_json::Map::new();
             let mut predicted = serde_json::Map::new();
             let siblings = if prediction.preview || self.practice {

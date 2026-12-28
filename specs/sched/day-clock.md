@@ -207,7 +207,7 @@ The day query's writes and its unbury belong to `checkRollover()`'s callers abov
 
 The Meguri Sync browser session (`servers/meguri-sync-web#W14`) supplies the browser's current offset in whole minutes west. Use D2’s effective rollover without repair and D3 or D4 with that offset, including for queue construction and interval labels. Keep the offset in the session only. Never write the browser's offset to `localOffset`. This exception leaves D5’s compatibility query and D8’s automatic native writes unchanged.
 
-Project D7’s eligible restorations for overview counts without changing the collection. Starting study and committing answers apply D8’s unbury and bury marker rules under the server writer, with server publication stamps for synced changes. Keep the restored cards’ stamps unchanged. Apply D9’s undo and queue rules on a day change.
+Project D7’s eligible restorations for overview counts without changing the collection. Starting study and committing answers apply D8’s unbury and bury marker rules under the server writer, with server publication stamps for synced changes. Keep the restored cards’ stamps unchanged. A device that has restored its own cards syncs the new marker but not the cards. Also restore a buried card last modified before the start of the current day, whatever the marker says. Apply D9’s undo and queue rules on a day change.
 
 ## D9. The rollover op
 

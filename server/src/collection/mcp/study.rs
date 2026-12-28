@@ -662,7 +662,7 @@ pub(crate) fn record(
         "answer" | "action" | "edit" | "custom" | "deck-action"
     ) {
         let mut changes = changes;
-        let maintenance = matches!(name, "answer" | "custom" | "action") && changes.iter().any(|ch| {
+        let maintenance = matches!(name, "answer" | "custom" | "action" | "deck-action") && changes.iter().any(|ch| {
             if ch.layout.table != "config"
                 || !matches!(ch.key.as_slice(),[history::Atom::Text(key)] if key==b"lastUnburied")
             {
@@ -689,9 +689,16 @@ pub(crate) fn record(
         // Normalize the undo preimage to the shared D7 restoration, including
         // a restored card subsequently graded in this same transaction. The
         // durable receipt retains the exact original preimage for recovery.
-        if maintenance {
+        // Under a current marker D8.2 still restores burials from before today.
+        let day_start = s.day_boundary.div_euclid(1000) - 86_400;
+        if name != "edit" {
             for ch in &mut changes {
-                if ch.layout.table == "cards" {
+                let expired = ch.layout.table == "cards"
+                    && ch.layout.columns.iter().position(|n| n == "mod").is_some_and(|m| {
+                        matches!(ch.before.as_ref().map(|row| &row[m]),
+                            Some(history::Atom::Integer(at)) if *at < day_start)
+                    });
+                if ch.layout.table == "cards" && (maintenance || expired) {
                     let column = |name: &str| ch.layout.columns.iter().position(|n| n == name);
                     if let (Some(q), Some(t), Some(d), Some(row)) = (
                         column("queue"),
@@ -715,7 +722,7 @@ pub(crate) fn record(
             }
         }
         changes.retain(|ch| {
-            if matches!(name,"answer"|"custom"|"action") && ch.layout.table=="config" {
+            if matches!(name,"answer"|"custom"|"action"|"deck-action") && ch.layout.table=="config" {
                 if matches!(ch.key.as_slice(),[history::Atom::Text(key)] if key==b"rollover") {return false;}
                 if maintenance && matches!(ch.key.as_slice(),[history::Atom::Text(key)] if key==b"lastUnburied") {return false;}
             }
