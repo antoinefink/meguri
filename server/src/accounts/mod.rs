@@ -315,6 +315,8 @@ pub(crate) fn check_admin(
     }
     Ok(current)
 }
+/// Ends every sign-in and MCP connection. API keys are separate from sign-in:
+/// callers that must end those too also call `oauth::keys::end_keys`.
 pub(crate) fn revoke(c: &Connection, id: &str) -> Result<()> {
     c.execute("UPDATE credentials SET revoked=1 WHERE account_id=?1", [id])?;
     c.execute("UPDATE capabilities SET state='revoked' WHERE state IN ('available','provisioning') AND (issuer=?1 OR target=?1)",[id])?;

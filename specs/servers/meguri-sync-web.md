@@ -37,7 +37,7 @@ Browser APIs use UTF-8 JSON with `Content-Type: application/json`; reject unsupp
 
 | Method/path | Authority and request | Result |
 |---|---|---|
-| GET `/api/status` | Public; no body | `{setup_required:bool,passkeys:bool}`; no account existence or capability detail. `passkeys` follows W13.1 |
+| GET `/api/status` | Public; no body | `{setup_required:bool,passkeys:bool,api_keys?:bool}`; no account existence or capability detail. `passkeys` follows W13.1 |
 | POST `/api/setup` | Setup token; `{token,username}` with exactly one of `password` or `passkey` (W13.3) | Ready account identity `{id,username,role:"admin"}`; no automatic session |
 | POST `/api/invitations/claim` | Invitation; `{token,username}` with exactly one of `password` or `passkey` (W13.3) | Ready member identity; no automatic session |
 | POST `/api/login` | Public; `{username,password}` | `{id,username,role}` and session cookie |
@@ -46,6 +46,7 @@ Browser APIs use UTF-8 JSON with `Content-Type: application/json`; reject unsupp
 | GET `/api/me/storage` | Current browser session; no target argument | Own `{collection_bytes,media_bytes,total_bytes}` or null (unavailable); account derived exclusively from that session, with no other account data |
 | GET `/api/me/mcp-grants` | Current browser session; no target argument | `{account_id,grants:[{id,client_name,access,created_at,permission_version?,allow_review?,allow_media?,allow_backups?}]}` for that account |
 | POST `/api/me/mcp-grants/{id}/revoke` | Current browser session; `{}` | `{account_id}` of the revalidated requester after commit, including when the grant is absent or belongs to another account |
+| GET, POST `/api/me/api-keys`; POST `/api/me/api-keys/{id}/revoke` | [P5](meguri-sync-api.md#p5-managing-keys-in-the-browser) | API keys, on the native server |
 | POST `/api/mcp/authorization/preview` | Exact Origin; no browser session required; `{request}` | `{client_name}` from the registered client for a live pending request |
 | POST `/api/mcp/authorization/read` | Current browser session; `{request}` | `{username,client_name,redirect_host,access_options,permission_version?}` bound to the current session |
 | POST `/api/mcp/authorization/decide` | Same bound browser session; `{request,decision,permission_version?,allow_review?,allow_media?,allow_backups?}` with `decision` either `deny` or an offered access choice | `{redirect_to}` constructed from the validated OAuth callback |
@@ -287,13 +288,13 @@ New errors are `verification_required` and `proof_rejected` (403), `passkey_inva
 
 ### W13.4 Recent verification
 
-A session is recently verified for ten minutes after its holder signs in, or proves the password or a passkey of the same account again. Loading pages and renewing the session never extend it. A session from before this section is not recently verified. Adding or removing a sign-in method, signing out everywhere and creating an app sign-in code need it, so an unattended or stolen browser session cannot use them to give itself another way in. Administrator links and MCP consent keep their own rules and do not ask for it. The original session, credential generation and recency are rechecked in the committing transaction.
+A session is recently verified for ten minutes after its holder signs in, or proves the password or a passkey of the same account again. Loading pages and renewing the session never extend it. A session from before this section is not recently verified. Adding or removing a sign-in method, signing out everywhere, creating an app sign-in code and creating an API key need it, so an unattended or stolen browser session cannot use them to give itself another way in. Administrator links and MCP consent keep their own rules and do not ask for it. The original session, credential generation and recency are rechecked in the committing transaction.
 
 ### W13.5 Lifecycle
 
 Claiming with a passkey follows W5's reservation table. The Worker claims in one transaction, so it has no reservation to resume. The registration is verified, and its passkey stored, in the reserving transaction. A retry that repeats the same registration for the same capability and username resumes the reservation, even after the challenge has expired. A different registration, or a password, is `claim_in_progress`. Claims issue no session.
 
-Adding a passkey or a first password revokes nothing. Changing or removing a password revokes every session, hostkey, MCP grant and capability as in W2, and keeps the passkeys. Removing a passkey revokes the sessions that were signed in or last verified with it, except the one asking; native clients and MCP connections stay. Signing out everywhere revokes the same credentials as a password change and keeps every sign-in method; it is how an account without a password cuts off an app. The only passkey of an account without a password cannot be removed.
+Adding a passkey or a first password revokes nothing. Changing or removing a password revokes every session, hostkey, MCP grant and capability as in W2, and keeps the passkeys. Removing a passkey revokes the sessions that were signed in or last verified with it, except the one asking; native clients and MCP connections stay. Signing out everywhere revokes the same credentials as a password change and keeps every sign-in method; it is how an account without a password cuts off an app. The only passkey of an account without a password cannot be removed. None of this ends an API key ([P1](meguri-sync-api.md#p1-keys)).
 
 A claimed reset link and local operator recovery replace every sign-in method: they remove all existing passkeys, and leave only the new password or the new passkey. A disabled account cannot sign in with a passkey, and a reset still does not enable it.
 

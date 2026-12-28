@@ -103,7 +103,7 @@ async fn native(h: &Harness, name: &str, secret: &str) -> Result<String, &'stati
 async fn an_account_can_live_on_a_passkey_alone() {
     let h = Harness::new().await;
     let status = h.get("/api/status", NONE).await.json::<Value>().await.unwrap();
-    assert_eq!(status["data"], json!({"setup_required":true,"passkeys":true}));
+    assert_eq!(status["data"], json!({"setup_required":true,"passkeys":true,"api_keys":true}));
     let key = Key::new();
     let id = setup(&h, &key).await;
     let cookie = login(&h, &key, &id).await;

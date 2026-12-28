@@ -212,6 +212,7 @@ impl Service {
                     [&id],
                 )?;
                 revoke(&tx, &id)?;
+                oauth::keys::end_keys(&tx, &id)?;
                 tx.commit()?;
                 Ok(())
             })

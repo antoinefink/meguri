@@ -32,6 +32,7 @@ mod portable_wire;
 mod failure;
 mod diagnostics;
 pub(crate) mod activity;
+mod api;
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, meguri_native_server))]
@@ -106,7 +107,8 @@ struct DiagnosticContext { started: std::time::Instant, operation: DiagnosticOpe
 struct DiagnosticEmitted;
 
 /// Uses an already validated canonical Config origin; never Host/forwarded headers.
-/// Returns an unmounted router containing ONLY the exact /mcp route.
+/// Returns an unmounted router containing ONLY the exact /mcp route and the
+/// routes of the API (`api.rs`), which share its admission.
 pub fn router<A: Clone + Send + Sync + 'static>(
     config: &crate::Config,
     authorizer: Arc<dyn Authorizer<A>>,
@@ -122,7 +124,8 @@ pub fn router<A: Clone + Send + Sync + 'static>(
     let router = Router::new().route("/mcp", post(dispatch::<A>).fallback(reject_method))
         .with_state(state.clone())
         .route_layer(middleware::from_fn_with_state(state.clone(), admit::<A>))
-        .route_layer(middleware::from_fn_with_state(state, diagnose::<A>));
+        .route_layer(middleware::from_fn_with_state(state.clone(), diagnose::<A>))
+        .merge(api::router(state));
     (router, Control(admission))
 }
 
@@ -152,6 +155,26 @@ async fn read(body: &mut Body) -> Result<Vec<u8>, StatusCode> {
         tokio::task::yield_now().await;
     }
     Ok(bytes)
+}
+/// One of the shared nonqueued slots, unless the server is stopping.
+fn enter<A>(state: &State<A>) -> Result<Arc<Lease>, TransportFailure> {
+    let open = || if state.admission.closed.load(Ordering::Acquire) { Err(TransportFailure::Shutdown) } else { Ok(()) };
+    open()?;
+    let permit = state.admission.slots.clone().try_acquire_owned().map_err(|_| TransportFailure::Busy)?;
+    open()?;
+    Ok(Arc::new(Lease { _permit:permit }))
+}
+async fn read_bounded(body: &mut Body) -> Result<Vec<u8>, (StatusCode, TransportFailure)> {
+    let status = match tokio::time::timeout(BODY_TIMEOUT, read(body)).await {
+        Ok(Ok(bytes)) => return Ok(bytes),
+        Ok(Err(status)) => status,
+        Err(_) => StatusCode::REQUEST_TIMEOUT,
+    };
+    Err((status, match status {
+        StatusCode::PAYLOAD_TOO_LARGE => TransportFailure::BodyLimit,
+        StatusCode::REQUEST_TIMEOUT => TransportFailure::BodyTimeout,
+        _ => TransportFailure::BodyRead,
+    }))
 }
 fn rpc_error(status: StatusCode, id: Value, code: i32, reason: ValidationError) -> Response {
     let response = crate::response::json(status, json!({"jsonrpc":"2.0", "id":id,
@@ -211,31 +234,17 @@ async fn admit<A: Clone + Send + Sync + 'static>(
         Some(transport_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, TransportFailure::ContentType))
     } else { None };
     if let Some(response) = early { return retain(response, incoming, None, state); }
-    if state.admission.closed.load(Ordering::Acquire) {
-        return retain(transport_error(StatusCode::SERVICE_UNAVAILABLE, TransportFailure::Shutdown), incoming, None, state);
-    }
-    let permit = match state.admission.slots.clone().try_acquire_owned() {
-        Ok(permit) => Arc::new(Lease { _permit:permit }),
-        Err(_) => {
-            let mut response = transport_error(StatusCode::SERVICE_UNAVAILABLE, TransportFailure::Busy);
-            response.headers_mut().insert("retry-after", "1".parse().unwrap());
+    let permit = match enter(&state) {
+        Ok(permit) => permit,
+        Err(reason) => {
+            let mut response = transport_error(StatusCode::SERVICE_UNAVAILABLE, reason);
+            if reason == TransportFailure::Busy { response.headers_mut().insert("retry-after", "1".parse().unwrap()); }
             return retain(response, incoming, None, state);
         }
     };
-    if state.admission.closed.load(Ordering::Acquire) {
-        return retain(transport_error(StatusCode::SERVICE_UNAVAILABLE, TransportFailure::Shutdown), incoming, Some(permit), state);
-    }
-    let bytes = match tokio::time::timeout(BODY_TIMEOUT, read(&mut incoming)).await {
-        Ok(Ok(bytes)) => bytes,
-        result => {
-            let status = match result { Ok(Err(status)) => status, _ => StatusCode::REQUEST_TIMEOUT };
-            let reason = match status {
-                StatusCode::PAYLOAD_TOO_LARGE => TransportFailure::BodyLimit,
-                StatusCode::REQUEST_TIMEOUT => TransportFailure::BodyTimeout,
-                _ => TransportFailure::BodyRead,
-            };
-            return retain(transport_error(status, reason), incoming, Some(permit), state);
-        }
+    let bytes = match read_bounded(&mut incoming).await {
+        Ok(bytes) => bytes,
+        Err((status, reason)) => return retain(transport_error(status, reason), incoming, Some(permit), state),
     };
     let value = match json::parse(&bytes) {
         Ok(value) => value,
@@ -319,6 +328,41 @@ async fn dispatch<A: Clone + Send + Sync + 'static>(
 mod result;
 mod apps;
 
+/// A dispatched tool call before either transport renders it.
+struct Called {
+    /// The structured result, or the error object of `failure`.
+    value: Value,
+    bytes: usize,
+    media: Option<Value>,
+    failure: Option<ToolFailure>,
+    detail: Option<backend::McpDiagnosticDetail>,
+}
+impl Called {
+    fn failed(failure: ToolFailure, value: Value) -> Self {
+        Self { value, bytes:0, media:None, failure:Some(failure), detail:None }
+    }
+}
+/// Err is an authority that ended after admission, answered by the backend.
+async fn call_tool<A: 'static>(backend: &dyn Backend<A>, authority: A, call: ToolCall) -> Result<Called, Response> {
+    let access = call.busy_access();
+    let too_large = || Called::failed(ToolFailure::ResultTooLarge, ToolFailure::ResultTooLarge.value());
+    let (failure, detail) = match backend.dispatch(authority, call).await {
+        Ok(output) if output.bounded() => return Ok(match json::encode(&output, MAX_RESULT_BYTES) {
+            Ok(bytes) => Called {
+                value: serde_json::from_slice(&bytes).expect("encoded tool output"), bytes:bytes.len(),
+                media: output.into_preview_media().filter(|v|v.as_object().is_some_and(|m|!m.is_empty())),
+                failure:None, detail:None,
+            },
+            Err(()) => too_large(),
+        }),
+        Ok(_) => return Ok(too_large()),
+        Err(DispatchFailure::Tool(failure)) => (failure, None),
+        Err(DispatchFailure::Diagnosed { failure, detail }) => (failure, Some(detail)),
+        Err(DispatchFailure::Challenge(response)) => return Err(response),
+    };
+    Ok(Called { detail, ..Called::failed(failure, failure.value_for_access(access)) })
+}
+
 async fn execute<A: Clone + Send + Sync + 'static>(
     state: Arc<State<A>>, context: RequestAuthority<A>,
 ) -> Response {
@@ -343,56 +387,29 @@ async fn execute<A: Clone + Send + Sync + 'static>(
         Operation::ReadResource => apps::read(),
         Operation::MissingResource => return rpc_error(StatusCode::OK, context.dispatch.id, -32002, ValidationError::Resource),
         Operation::Call { name, call } => {
-            let render = |value, error| apps::tool_result(&name, value, error);
-            let access = call.busy_access();
             #[cfg(meguri_native_server)]
             let legacy_page=matches!(&call,ToolCall::SearchNotes(input) if input.note_id.is_none());
-            match state.backend.dispatch(context.authority, call).await {
-                Ok(output) if output.bounded() => {
-                    match json::encode(&output, MAX_RESULT_BYTES) {
-                    Ok(bytes) => {
-                        #[allow(unused_mut)]
-                        let mut value: Value = serde_json::from_slice(&bytes).expect("encoded tool output");
-                        #[cfg(meguri_native_server)]
-                        if (legacy_page || name == "export_notes"
-                            || (name == "search_cards" && value.get("matching_count").is_none()))
-                            && value["next_cursor"].is_string()
-                            && value.get("bulk_guidance").is_none()
-                            && bytes.len() + crate::collection::mcp::bulk::GUIDANCE.len() + 64 <= MAX_RESULT_BYTES
-                        {
-                            value["bulk_guidance"] = json!(crate::collection::mcp::bulk::GUIDANCE);
-                        }
-                        let mut result = render(value, false);
-                        if apps::preview_tool(&name) {
-                            if let Some(media) = output.into_preview_media().filter(|v|v.as_object().is_some_and(|m|!m.is_empty())) {
-                                result["_meta"]["previewMedia"] = media;
-                            }
-                        }
-                        result
-                    },
-                    Err(_) => {
-                        outcome = Outcome::ToolError(ToolFailure::ResultTooLarge);
-                        render(ToolFailure::ResultTooLarge.value(), true)
-                    },
-                    }
-                },
-                Ok(_) => {
-                    outcome = Outcome::ToolError(ToolFailure::ResultTooLarge);
-                    render(ToolFailure::ResultTooLarge.value(), true)
-                },
-                Err(failure) => {
-                    let error = match failure {
-                        DispatchFailure::Tool(error) => error,
-                        DispatchFailure::Diagnosed { failure, detail: diagnosed } => {
-                            detail = Some(diagnosed);
-                            failure
-                        },
-                        DispatchFailure::Challenge(response) => return authorization_outcome(response, Stage::Dispatch, DiagnosticOperation::Unknown),
-                    };
-                    outcome = Outcome::ToolError(error);
-                    render(error.value_for_access(access), true)
-                },
+            #[cfg_attr(not(meguri_native_server), allow(unused_mut))]
+            let mut called = match call_tool(&*state.backend, context.authority, call).await {
+                Ok(called) => called,
+                Err(response) => return authorization_outcome(response, Stage::Dispatch, DiagnosticOperation::Unknown),
+            };
+            detail = called.detail;
+            if let Some(failure) = called.failure { outcome = Outcome::ToolError(failure); }
+            #[cfg(meguri_native_server)]
+            if called.failure.is_none() && (legacy_page || name == "export_notes"
+                || (name == "search_cards" && called.value.get("matching_count").is_none()))
+                && called.value["next_cursor"].is_string()
+                && called.value.get("bulk_guidance").is_none()
+                && called.bytes + crate::collection::mcp::bulk::GUIDANCE.len() + 64 <= MAX_RESULT_BYTES
+            {
+                called.value["bulk_guidance"] = json!(crate::collection::mcp::bulk::GUIDANCE);
             }
+            let mut result = apps::tool_result(&name, called.value, called.failure.is_some());
+            if apps::preview_tool(&name) {
+                if let Some(media) = called.media { result["_meta"]["previewMedia"] = media; }
+            }
+            result
         }
     };
     #[cfg(meguri_native_server)]

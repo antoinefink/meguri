@@ -30,6 +30,18 @@ impl transport::Authorizer<oauth::Authority> for McpService {
     fn caller(&self, authority: &oauth::Authority) -> Option<transport::Caller> {
         Some(transport::Caller::new(authority.client_id(), authority.grant_id()))
     }
+    fn authorize_key<'a>(&'a self, headers: &'a HeaderMap, required: Access)
+        -> BoxFuture<'a, std::result::Result<oauth::Authority, transport::backend::KeyRefusal>> {
+        use transport::backend::KeyRefusal;
+        Box::pin(async move {
+            let token = bearer(headers).map_err(|_| KeyRefusal::Invalid)?;
+            self.service.api_authority(token, required).await.map_err(|error| match error.code {
+                "invalid_token" => KeyRefusal::Invalid,
+                "insufficient_scope" => KeyRefusal::ReadOnly,
+                _ => KeyRefusal::Unavailable,
+            })
+        })
+    }
     fn authorize<'a>(&'a self, request: AuthorizationRequest<'a>)
         -> BoxFuture<'a, std::result::Result<oauth::Authority, Response>> {
         Box::pin(async move {

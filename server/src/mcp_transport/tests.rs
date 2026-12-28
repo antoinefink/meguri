@@ -11,6 +11,9 @@ mod native_media_tests;
 #[cfg(meguri_native_server)]
 #[path = "activity_tests.rs"]
 mod activity_tests;
+#[cfg(meguri_native_server)]
+#[path = "api_tests.rs"]
+mod api_tests;
 use std::{collections::BTreeMap, sync::Mutex};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +40,18 @@ impl Authorizer<FixtureAuthority> for Fixture {
                 return Err(response);
             }
             Ok(FixtureAuthority(account))
+        })
+    }
+    fn authorize_key<'a>(&'a self, headers: &'a axum::http::HeaderMap, required: Access)
+        -> BoxFuture<'a, Result<FixtureAuthority, backend::KeyRefusal>> {
+        Box::pin(async move {
+            let write = match headers.get("authorization").and_then(|h| h.to_str().ok()) {
+                Some("Bearer generated-key-write") => true,
+                Some("Bearer generated-key-read") => false,
+                Some("Bearer generated-key-unavailable") => return Err(backend::KeyRefusal::Unavailable),
+                _ => return Err(backend::KeyRefusal::Invalid),
+            };
+            if required.permits(write, write) { Ok(FixtureAuthority("key")) } else { Err(backend::KeyRefusal::ReadOnly) }
         })
     }
     #[cfg(meguri_native_server)]

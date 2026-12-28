@@ -62,7 +62,7 @@ export function App() {
   });
   const currentUrl = useRef(location.pathname + location.search);
   const [me, setMe] = useState<Me | null>(null), [setup, setSetup] = useState(false), [loading, setLoading] = useState(true);
-  const [deployment, setDeployment] = useState<"cloudflare" | undefined>(), [support, setSupport] = useState<PasskeySupport>(noPasskeys);
+  const [deployment, setDeployment] = useState<"cloudflare" | undefined>(), [support, setSupport] = useState<PasskeySupport>(noPasskeys), [apiKeys, setApiKeys] = useState(false);
   const [bootstrapError, setBootstrapError] = useState<OutcomeValue | null>(null), [notice, setNotice] = useState<OutcomeValue | null>(null);
   const [signingOut, setSigningOut] = useState(false), logoutBusy = useRef(false);
   const [identityVisit, setIdentityVisit] = useState(0);
@@ -84,13 +84,13 @@ export function App() {
     if (startup.current) return;
     startup.current = true; setLoading(true); setBootstrapError(null);
     try {
-      const status = await api<{ setup_required: boolean; deployment?: "cloudflare"; passkeys?: boolean }>("/api/status");
+      const status = await api<{ setup_required: boolean; deployment?: "cloudflare"; passkeys?: boolean; api_keys?: boolean }>("/api/status");
       const passkeys = await passkeySupport(status.passkeys === true);
       let identity: Me | null = null;
       try { identity = await api<Me>("/api/me"); }
       catch (caught) { if (asError(caught).status !== 401) throw caught; }
       if (!alive.current) return;
-      setSetup(status.setup_required); setDeployment(status.deployment); setSupport(passkeys); setMe(identity);
+      setSetup(status.setup_required); setDeployment(status.deployment); setSupport(passkeys); setApiKeys(status.api_keys === true); setMe(identity);
     } catch (caught) {
       if (alive.current) setBootstrapError({ error: true, text: errorMessage(asError(caught)) });
     } finally { startup.current = false; if (alive.current) setLoading(false); }
@@ -174,8 +174,8 @@ export function App() {
   else if (page.path === "/accounts" && me) content = <Accounts me={me} sessionLoss={sessionLoss} />;
   else if (page.path === "/collection" && me) content = <Collection key={`${page.visit}:${me.id}`} accountId={me.id} sessionLoss={sessionLoss} />;
   else if (page.path === "/browse" && me) content = <Browse key={`${page.visit}:${me.id}`} accountId={me.id} sessionLoss={sessionLoss} refreshIdentity={() => setIdentityVisit(value => value + 1)} guardNavigation={guard => { navigationGuard.current = guard; }} />;
-  else if (page.path === "/connection" && me) content = <Connection key={`${page.visit}:${me.id}`} me={me} support={support} sessionLoss={sessionLoss} refreshIdentity={() => setIdentityVisit(value => value + 1)} />;
-  else if (page.path === "/settings" && me) content = <Security key={`${page.visit}:${me.id}`} me={me} support={support} sessionLoss={sessionLoss} onSignedOut={message => { clearIdentity(); go("/login", message, true); }} />;
+  else if (page.path === "/connection" && me) content = <Connection key={`${page.visit}:${me.id}`} me={me} support={support} apiKeys={apiKeys} sessionLoss={sessionLoss} refreshIdentity={() => setIdentityVisit(value => value + 1)} />;
+  else if (page.path === "/settings" && me) content = <Security key={`${page.visit}:${me.id}`} me={me} support={support} apiKeys={apiKeys} sessionLoss={sessionLoss} onSignedOut={message => { clearIdentity(); go("/login", message, true); }} />;
   else if (page.path === "/login" && me) content = <Card className="auth-card"><CardHeader><CardTitle>Signed in as {me.username}</CardTitle></CardHeader><CardContent className="stack">{link(accountHomePath, "Open Collection")}<Button variant="outline" aria-disabled={signingOut} onClick={() => void logout()}>Sign out</Button></CardContent></Card>;
   else if (["/login", "/setup", "/invite", "/reset"].includes(page.path)) content = <CredentialsForm key={page.visit} mode={page.path.slice(1) as FormMode} setupDeployment={page.path === "/setup" ? deployment : undefined} token={page.token} clearToken={clearToken} onLogin={identity => { setMe(identity); go(accountHomePath, "Signed in.", true); }} onSuccess={message => { clearIdentity(); if (page.path === "/setup") setSetup(false); go("/login", message, true); }} support={support} link={link} />;
   else content = <p role="status">Opening account page…</p>;

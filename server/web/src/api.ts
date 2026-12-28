@@ -11,6 +11,8 @@ export type Passkey = { id: string; name: string; created_at: string; last_used_
 export type Security = { account_id: string; password: boolean; passkeys: Passkey[]; verified_until: string | null };
 export type Verification = { verified_until: string };
 export type AppCode = { code: string; expires_at: string };
+export type ApiKeyAccess = "read" | "read_write";
+export type ApiKey = { id: string; name: string; access: ApiKeyAccess; created_at: string; last_used_at: string | null };
 export type MCPAccess = "read" | "read_write" | "manage";
 export type MCPGrant = { id: string; client_name: string; access: MCPAccess; created_at: string; permission_version?: number; allow_media?: boolean };
 export type MCPGrants = { account_id: string; grants: MCPGrant[] };
@@ -57,6 +59,20 @@ export function parseSecurity(value: unknown): Security {
     || (value.verified_until !== null && !time(value.verified_until))) throw new ApiError("invalid_response");
   return value as Security;
 }
+function isApiKey(value: unknown): value is ApiKey {
+  return record(value) && typeof value.id === "string" && value.id.length > 0 && typeof value.name === "string"
+    && (value.access === "read" || value.access === "read_write") && time(value.created_at) && (value.last_used_at === null || time(value.last_used_at));
+}
+export function parseApiKeys(value: unknown, account: string): ApiKey[] {
+  if (!record(value) || typeof value.account_id !== "string" || !Array.isArray(value.keys) || !value.keys.every(isApiKey)) throw new ApiError("invalid_response");
+  if (value.account_id !== account) throw new ApiError("stale_authority");
+  return value.keys;
+}
+export function parseNewApiKey(value: unknown, account: string): { key: string; details: ApiKey } {
+  if (!record(value) || typeof value.account_id !== "string" || typeof value.key !== "string" || !/^meguri_[A-Za-z0-9_-]{43}$/.test(value.key) || !isApiKey(value.details)) throw new ApiError("invalid_response");
+  if (value.account_id !== account) throw new ApiError("stale_authority");
+  return { key: value.key, details: value.details };
+}
 const fields: readonly string[] = ["username", "password", "token", "current_password", "new_password", "name"];
 export async function api<T>(path: string, body?: object, signal?: AbortSignal, expectedAccount?: string): Promise<T> {
   let response: Response;
@@ -96,6 +112,7 @@ export function errorMessage(error: ApiError, claim = false): string {
     passkey_invalid: "The passkey could not be saved. Create it again.",
     passkey_exists: "This passkey is already in use on this server. Create a different one.",
     passkey_limit: "This account already has 20 passkeys. Remove one before adding another.",
+    api_key_limit: "This account already has 20 API keys. Revoke one before creating another.",
     last_sign_in_method: "This is your only way to sign in. Add another one first.",
     password_exists: "This account already has a password. Reload the page to change it.",
     sole_administrator: "The sole enabled, ready administrator cannot be disabled or reset this way. Use password settings or local operator recovery.",

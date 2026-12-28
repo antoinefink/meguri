@@ -60,3 +60,9 @@ Dated decisions and exceptions, including superseded instructions. See the [curr
 ## MCP agent feedback
 
 - Antoine (2026-12-24), asked in the session for pull request #399: accept two process exceptions for that change only. The implementer worked in a cloud checkout without `tools/mg cleanroom`, and wrote section M17 of `specs/servers/meguri-collection-mcp.md` in the implementer role. Both rules stay in force for other work.
+
+## Meguri Sync API
+
+- Antoine (2026-12-28): other applications connect to Meguri Sync with an API key that has read or read and write access to everything, reusing the collection MCP. One address per tool, with the MCP's preview and apply steps for management changes. Keys do not expire, and a password change does not end them, because they are separate from sign-in. No graded reviews for now, and the native (Docker) server only. Contract: `specs/servers/meguri-sync-api.md`.
+- The coordinator applied the same separation to signing out everywhere. Disabling an account, deleting it and an offline safety restore end its keys.
+- For this change only, he accepted the two exceptions of pull request #399: implementation in a cloud checkout without `tools/mg cleanroom`, and the spec written in the implementer role. Both rules stay in force for other work.

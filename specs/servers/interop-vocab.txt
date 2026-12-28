@@ -699,3 +699,13 @@ upload_url
 send_feedback
 mcp_tool_call
 mcp_feedback
+# Meguri Sync API
+api_keys
+api_key_limit
+invalid_key
+read_only_key
+unknown_tool
+last_used_at
+method_not_allowed
+request_timeout
+x-meguri-access
