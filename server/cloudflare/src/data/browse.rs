@@ -42,7 +42,7 @@ pub(super) fn handle(
     body: &[u8],
     now: i64,
 ) -> Result<Value> {
-    let write = matches!(op, "create" | "edit" | "delete");
+    let write = matches!(op, "create" | "edit" | "delete" | "suspend");
     let backend = super::backend(c)?;
     let access = Access {
         c,
@@ -104,6 +104,12 @@ pub(super) fn handle(
                 )?)?
             }
             "edit" => serde_json::to_value(backend.edit_note(
+                path,
+                &access,
+                Backend::parse(body)?,
+                &runtime,
+            )?)?,
+            "suspend" => serde_json::to_value(backend.browse_suspend(
                 path,
                 &access,
                 Backend::parse(body)?,

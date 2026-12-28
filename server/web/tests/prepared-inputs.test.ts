@@ -4,13 +4,14 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, promisify } from "node:util";
 
 const run = promisify(execFile);
 // This test executes from .test-build/tests/, as compiled by tsconfig.tests.json.
 const web = fileURLToPath(new URL("../../", import.meta.url));
+const cardRoot = process.env.MEGURI_CARD_ASSET_ROOT ?? resolve(web, "../..");
 const generated = new Set(["node_modules", "dist", ".test-build", "playwright-report", "test-results"]);
 
 async function inputSnapshot(directory: string, prefix = ""): Promise<[string, Buffer][]> {
@@ -43,6 +44,9 @@ for (const change of [
     const runtimeNotice = "Synthetic dependency notice for the preparation regression.\n";
     await writeFile(notices, runtimeNotice);
     await mkdir(join(dist, "assets"), { recursive: true });
+    await run(process.execPath, [join(web, "scripts/card-libraries.mjs"), join(source, "card-frame.html"), join(dist, "card-frame.html")], {
+      env: { ...process.env, MEGURI_CARD_ASSET_ROOT: cardRoot }, timeout: 30_000,
+    });
     await writeFile(join(dist, "index.html"), '<script type="module" src="/assets/fixture-12345678.js"></script>\n');
     await writeFile(join(dist, "assets/fixture-12345678.js"), Buffer.concat([
       Buffer.from("/*!\n"), await readFile(join(source, "THIRD_PARTY_NOTICES.txt")),
@@ -52,7 +56,7 @@ for (const change of [
       const output = join(root, name);
       await run(process.execPath, [join(source, "scripts/embed.mjs"), dist, output], {
         cwd: source,
-        env: { ...process.env, MEGURI_WEB_NOTICES_FILE: notices },
+        env: { ...process.env, MEGURI_WEB_NOTICES_FILE: notices, MEGURI_CARD_ASSET_ROOT: cardRoot },
         timeout: 30_000,
       });
       return inputSnapshot(join(output, "inputs"));

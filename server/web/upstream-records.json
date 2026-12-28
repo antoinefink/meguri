@@ -33,7 +33,7 @@
       "path": "apps/v4/registry/new-york-v4/blocks/sidebar-01/page.tsx",
       "adapted_into": "src/app.tsx",
       "adaptation": "Sidebar header/content/group/menu and inset composition retained; actual account links including own Collection replace sample navigation and panels. Narrow screens use a compact brand/account row before equal-width text-only navigation; desktop keeps its sidebar and account footer.",
-      "adapted_sha256": "d37d5af45b110c8b381e2c1002a7ce3169ccd2131ec68b636cd1c191d27f87fc"
+      "adapted_sha256": "76467454592e9dbbbf74ef39d0fc39643c3c5c249934c9ddeaa2f0b897f1af9c"
     },
     {
       "url": "https://raw.githubusercontent.com/shadcn-ui/ui/e62c9435fff729a175f38983dee73b2cb4f6a069/apps/v4/registry/new-york-v4/blocks/sidebar-01/components/app-sidebar.tsx",
@@ -41,7 +41,7 @@
       "path": "apps/v4/registry/new-york-v4/blocks/sidebar-01/components/app-sidebar.tsx",
       "adapted_into": "src/app.tsx",
       "adaptation": "Sidebar header/content/group/menu and inset composition retained; actual account links including own Collection replace sample navigation and panels. Narrow screens use a compact brand/account row before equal-width text-only navigation; desktop keeps its sidebar and account footer.",
-      "adapted_sha256": "d37d5af45b110c8b381e2c1002a7ce3169ccd2131ec68b636cd1c191d27f87fc"
+      "adapted_sha256": "76467454592e9dbbbf74ef39d0fc39643c3c5c249934c9ddeaa2f0b897f1af9c"
     },
     {
       "url": "https://raw.githubusercontent.com/shadcn-ui/ui/e62c9435fff729a175f38983dee73b2cb4f6a069/apps/v4/registry/new-york-v4/ui/sidebar.tsx",

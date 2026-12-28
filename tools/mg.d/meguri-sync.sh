@@ -16,7 +16,14 @@ mg_job sync-server-interop host mg_sync_server_interop \
 
 # One source-input definition for production freeze and execution revalidation.
 mg_sync_server__archive() {
-  git -C "$MG_ROOT" archive --format=tar "$1" -- server core/crates/meguri-model core/Cargo.toml core/rust-toolchain.toml LICENSE docker/dev.Dockerfile docker/dev.Dockerfile.dockerignore docker/compose.yml tools/mg tools/mg.d/meguri-sync.sh
+  git -C "$MG_ROOT" archive --format=tar "$1" -- server \
+    app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/runtime.js \
+    app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/vendor \
+    specs/licenses/jquery-3.7.1-LICENSE.txt \
+    core/crates/meguri-model core/crates/meguri-sched core/crates/meguri-storage \
+    core/crates/meguri-search core/crates/meguri-template core/crates/meguri-text \
+    specs/render/unicode-data-LICENSE.txt \
+    core/Cargo.toml core/rust-toolchain.toml LICENSE docker/dev.Dockerfile docker/dev.Dockerfile.dockerignore docker/compose.yml tools/mg tools/mg.d/meguri-sync.sh
 }
 
 mg_sync_server__clean() {

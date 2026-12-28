@@ -201,7 +201,7 @@ fn identity(db: &Connection, id: &str) -> Result<Value> {
         |r| {
             let username: String = r.get(0)?;
             let admin: bool = r.get(1)?;
-            Ok(json!({"id":id,"username":username,"role":if admin {"admin"} else {"member"}}))
+            Ok(json!({"id":id,"username":username,"role":if admin {"admin"} else {"member"},"study":false}))
         },
     )
     .optional()?
@@ -336,6 +336,11 @@ fn dispatch(db: &Connection, req: &Request, body: &[u8], setup: &str, now: i64) 
     }
     if req.method != "POST" {
         return Err(Error::new("route_not_found"));
+    }
+    if req.path.starts_with("/api/me/study/") {
+        let actor = auth::authorize(db, req, body, now, false, true)?;
+        auth::recheck_data(db, &actor, now)?;
+        return Err(Error::new("study_unavailable"));
     }
     if let Some(step) = passkeys::public(db, req, body, setup, now)? {
         return Ok(step);

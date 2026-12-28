@@ -108,7 +108,8 @@ fn authorize_body(c: &Connection, req: &web::Request, now: i64) -> Result<()> {
             Err(e) => return Err(e),
         }
     }
-    if data_route(&req.path)
+    if req.path.starts_with("/api/me/study/")
+        || data_route(&req.path)
         || browser_oauth(&req.path)
         || req.path == "/api/password"
         || web::account_route(&req.path)
@@ -119,7 +120,7 @@ fn authorize_body(c: &Connection, req: &web::Request, now: i64) -> Result<()> {
             &[],
             now,
             req.path == "/api/admin/backup-storage",
-            req.path.starts_with("/api/me/browse/"),
+            req.path.starts_with("/api/me/browse/") || req.path.starts_with("/api/me/study/"),
         )?;
     }
     Ok(())
@@ -143,7 +144,7 @@ fn classify_body(c: &Connection, req: &web::Request, now: i64) -> Result<oauth::
 fn mutates_data(req: &web::Request) -> bool {
     req.method == "POST"
         && (req.path.ends_with("/restore")
-            || ["create", "edit", "delete"]
+            || ["create", "edit", "delete", "suspend"]
                 .iter()
                 .any(|op| req.path == format!("/api/me/browse/{op}")))
 }

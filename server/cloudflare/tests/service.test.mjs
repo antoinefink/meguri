@@ -29,6 +29,38 @@ for (const [name,run,mcp] of [['web',testWeb,false],['data',testData,false],['oa
 test('MCP resources run against an isolated real workerd installation',async t=>{
   const {s}=await isolated(t,{mcp:true});await testResources(s.fetch,s.secret);
 });
+test('Browse suspension rejects during its account native round and preserves the card',async t=>{
+  const {s}=await isolated(t,{harness:true}),claimed=await claim(s);assert.equal(claimed.status,201);
+  const account=(await claimed.json()).data.id,a=new Client(s);assert.equal((await a.login()).status,200);
+  assert.equal((await a.call('/sync/upload',await fixture('oauth'))).status,200);
+  const headers={'x-meguri-expected-account':account};
+  async function browse(op,input) {
+    const r=await a.browser(`/api/me/browse/${op}`,input,headers);assert.equal(r.status,200);
+    return (await r.json()).data;
+  }
+  const catalog=await browse('catalog',{});
+  const created=await browse('create',{generation:catalog.generation,deck_id:'1',note_type_id:'10',fields:{Front:'Synthetic suspension guard'}});
+  const page=await browse('page',{query:'Synthetic suspension guard'});assert.equal(page.cards.length,1);
+  assert.equal(page.cards[0].note_id,created.note_id);
+  const card_id=page.cards[0].card_id,control=await s.control();
+  const nativeOnly=await s.fetch('/api/me/browse/suspend',{method:'POST',headers:{origin:s.origin,'content-type':'application/json','anki-sync':a.header(),...headers},body:'{}'});
+  assert.equal(nativeOnly.status,401);assert.equal((await nativeOnly.json()).error.code,'authentication_failed');
+  for(const suspended of [true,false]) {
+    const before=await browse('detail',{card_id});
+    const input={card_id,revision:before.card_revision,suspended};
+    assert.equal((await a.call('/sync/start','{"minUsn":0,"lnewer":true,"graves":null}')).status,200);
+    const refused=await a.browser('/api/me/browse/suspend',input,headers);
+    assert.equal(refused.status,409);assert.equal((await refused.json()).error.code,'busy');
+    const after=await browse('detail',{card_id});
+    assert.deepEqual(after.card,before.card);assert.equal(after.card_revision,before.card_revision);
+    const counters=await control.counters();assert.equal(counters.round,true);assert.equal(counters.owner,account);
+    assert.equal((await a.call('/sync/abort')).status,200);
+    const changed=await browse('suspend',input);
+    assert.equal(changed.account_id,account);assert.equal(changed.card_id,card_id);
+    assert.equal(changed.state,suspended?'suspended':'new');
+    assert.equal((await browse('detail',{card_id})).card.state,changed.state);
+  }
+});
 test('passkeys and app sign-in codes run against an isolated real workerd installation',async t=>{
   const {s}=await isolated(t);await testPasskeys(s);
 });
@@ -52,11 +84,32 @@ test('the unmodified SPA API client and built assets use the Worker contract',as
   const assets=resolve(process.env.MEGURI_CLOUDFLARE_WEB_ASSETS);
   const {s}=await isolated(t,{assets});
   const html=await readFile(join(assets,'index.html'),'utf8');
-  for(const path of ['/','/setup','/login','/collection','/browse','/accounts','/oauth/consent']) {
+  for(const path of ['/','/setup','/login','/collection','/browse','/browse?deck_id=1&state=suspended','/browse?deck_id=1&state=buried','/accounts','/oauth/consent','/study','/study/deck?id=synthetic','/study/session','/study/settings']) {
     const response=await s.fetch(path);assert.equal(response.status,200);assert.equal(await response.text(),html);
     assert.match(response.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   }
-  for(const path of ['/index.html','/accounts/','/unknown','/assets/main.js','/assets/missing-Ab123456.js','/login?x=1']) {
+  const frame=await s.fetch('/study/card-frame');
+  assert.equal(frame.status,200);
+  assert.equal(frame.headers.get('x-frame-options'),null);
+  assert.equal(frame.headers.get('cache-control'),'no-store');
+  assert.equal(frame.headers.get('referrer-policy'),'no-referrer');
+  assert.equal(frame.headers.get('x-content-type-options'),'nosniff');
+  assert.equal(frame.headers.get('content-security-policy'),"sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; font-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'");
+  const frameBytes=Buffer.from(await frame.arrayBuffer());
+  assert.deepEqual(frameBytes,await readFile(join(assets,'card-frame.html')));
+  assert.ok(frameBytes.length < 256 * 1024);
+  const mathManifest=JSON.parse(frameBytes.toString('utf8').match(/const componentManifest = ([^\n]+);/)[1]);
+  const math=await s.fetch(mathManifest.path);
+  assert.equal(math.status,200);
+  assert.equal(math.headers.get('content-type'),'application/json; charset=utf-8');
+  assert.equal(math.headers.get('cache-control'),'no-store');
+  assert.equal(math.headers.get('x-content-type-options'),'nosniff');
+  assert.equal(math.headers.get('x-frame-options'),'DENY');
+  assert.deepEqual(Buffer.from(await math.arrayBuffer()),await readFile(join(assets,`.${mathManifest.path}`)));
+  assert.match(frameBytes.toString('utf8'),/Card libraries: jQuery 3\.7\.1, MathJax 4\.1\.3/);
+  assert.doesNotMatch(frameBytes.toString('utf8'),/MEGURI_OFFLINE_/);
+  assert.equal((await s.fetch('/study/card-frame',{method:'HEAD'})).headers.get('x-frame-options'),null);
+  for(const path of ['/study/card-frame/','/study/card-frame?x=1','/card-frame.html','/index.html','/accounts/','/unknown','/assets/main.js','/assets/card-math-Ab123456.json','/assets/other-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.json','/assets/missing-Ab123456.js','/login?x=1']) {
     assert.notEqual((await s.fetch(path)).status,200,path);
   }
   const paths=[...html.matchAll(/(?:src|href)="(\/assets\/[^"?#]+)"/g)].map(m=>m[1]);

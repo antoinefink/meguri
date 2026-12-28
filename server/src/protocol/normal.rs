@@ -27,6 +27,7 @@ pub(super) async fn handle(service:Arc<Service>,authority:NativeAuthority,key:St
     };
     let gate=service.publication_barrier(&authority).await?;
     let slot=service.normal_sessions.slot(authority.account_id(),gate.clone())?;
+    let study_sessions=service.study_sessions.clone();
     let owner=service.metadata.owner();
     let capacity=service.collections.clone();let budget=service.temp.clone();
     let identity=authority.clone();
@@ -98,6 +99,8 @@ pub(super) async fn handle(service:Arc<Service>,authority:NativeAuthority,key:St
                     r.require(Phase::Sending)?;
                     let _:Empty=super::framing::json(&bytes)?;
                     let chunk=chunks::outgoing(r)?;
+                    let delivered=chunk["revlog"].as_array().into_iter().flatten().filter_map(|row|row[0].as_i64()).collect();
+                    study_sessions.delivered(identity.account_id(),Some(&delivered))?;
                     if chunk["done"]==true {r.phase=Phase::Receiving;}
                     encode(&chunk)?
                 },
