@@ -10,6 +10,8 @@ on:
       - 'server/web/**'
       - 'core/crates/meguri-model/**'
       - 'core/Cargo.toml'
+      - 'app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/**'
+      - 'specs/licenses/jquery-3.7.1-LICENSE.txt'
       - 'deploy/cloudflare/**'
       - 'tools/cloudflare-*/**'
       - 'tools/mg.d/*cloudflare*.sh'

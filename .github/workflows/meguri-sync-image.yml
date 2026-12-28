@@ -10,6 +10,14 @@ on:
       - 'core/Cargo.toml'
       - 'core/rust-toolchain.toml'
       - 'core/crates/meguri-model/**'
+      - 'core/crates/meguri-sched/**'
+      - 'core/crates/meguri-storage/**'
+      - 'core/crates/meguri-search/**'
+      - 'core/crates/meguri-template/**'
+      - 'core/crates/meguri-text/**'
+      - 'app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime/**'
+      - 'specs/licenses/jquery-3.7.1-LICENSE.txt'
+      - 'specs/render/unicode-data-LICENSE.txt'
       - 'docker/compose.yml'
       - 'docker/dev.Dockerfile*'
       - 'docker/sync-web*'
@@ -121,6 +129,10 @@ jobs:
           if git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- \
             .github/workflows/meguri-sync-image.yml server \
             core/Cargo.toml core/rust-toolchain.toml core/crates/meguri-model \
+            core/crates/meguri-sched core/crates/meguri-storage core/crates/meguri-search \
+            core/crates/meguri-template core/crates/meguri-text \
+            app/Packages/MeguriKit/Sources/CardRendering/Resources/CardRuntime \
+            specs/licenses/jquery-3.7.1-LICENSE.txt specs/render/unicode-data-LICENSE.txt \
             docker/compose.yml 'docker/dev.Dockerfile*' 'docker/sync-web*' \
             tools/mg tools/mg.d/host.sh tools/mg.d/meguri-sync.sh \
             tools/mg.d/sync-package.sh tools/mg.d/sync-web.sh; then
