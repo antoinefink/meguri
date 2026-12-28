@@ -7,13 +7,16 @@ complete cargo-about license texts for the audited locked workspace graph (a
 conservative superset of the production graph). production-features.txt and
 release.jsonl identify the actual release graph, with no test hooks enabled.
 
-The independently authored meguri-model, meguri-sched, meguri-storage,
-meguri-search, meguri-template and meguri-text files are licensed under MIT. Their
+The independently authored meguri-model files are licensed under MIT. Their
 complete, unmodified source and workspace inputs are included in
 covered-source.tar, with package-inputs.json identifying these exact bytes.
 Recipients may obtain this source from this image without network access, use
 it, and modify it under MIT. Third-party license terms and generated notices
 remain unchanged.
+
+The independently authored meguri-sched, meguri-storage, meguri-search,
+meguri-template and meguri-text files are also licensed under MIT, and
+covered-source.tar includes their source on the same terms.
 
 meguri-template includes derived Unicode 10.0 mark tables. The complete
 Unicode notice is in licenses/unicode-data-LICENSE.txt and accompanies the
