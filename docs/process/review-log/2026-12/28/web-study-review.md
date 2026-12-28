@@ -58,6 +58,14 @@ The card with the large number is gone. One line of normal text sits under the
 title, worded as the native Study row. Study is the only primary button. The
 decision is in `docs/design/decisions.md`.
 
+## Audit scan test
+
+The 50,000-card audit test failed twice on hosted runners at its production limit
+of 60 s. It took 57 to 59.8 s on slow runners in pull requests 390 to 400, before
+web study. Test builds now compile dependencies with light optimization: 33.4 s
+became 16.7 s on the review machine. The test, its limit and release builds are
+unchanged.
+
 ## Known limits
 
 - A hostile card script may still find a way to send out what its own card shows.
