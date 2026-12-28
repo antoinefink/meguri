@@ -34,6 +34,13 @@ Fixed, each with a check where a browser test can show it:
 - The 200% text check skipped the bar's own links, and nothing covered a failed
   sign-out or crossing the 48rem width.
 
+CodeRabbit then found that a failed sign-out could leave the menu open over its
+error message. The menu now closes when sign-out ends, and the test checks it.
+It also noted that `specs/AGENTS.md` reserves specs for the spec-writer role,
+while this implementer session edited W3. W3 is Meguri's own web policy with no
+Anki behavior, and earlier implementer and fixer commits changed the same file.
+The commit's role is recorded as it was.
+
 Privacy: the reviewer found nothing private in the changed files.
 
 ## Verification

@@ -211,8 +211,8 @@
         "sha256": "949ae50d5aa8b147932f626c0e9b53216ee9c59ce9951a96b1fddf54e52c979f"
       },
       "src/mobile-navigation.tsx": {
-        "bytes": 3541,
-        "sha256": "798eccbae69aeb465a8b9d2d02acb2006cab164e87c71f7bfd8beb4cedf42e40"
+        "bytes": 3662,
+        "sha256": "a15a1f8c9c69aba3f4cb2ab6c12d77ab385e08b461f8ce06f9764569609a90e2"
       },
       "src/mount.tsx": {
         "bytes": 222,
@@ -379,8 +379,8 @@
         "sha256": "fcaffae23631773957f4737d46b8baadb8bfcc2f358c651a6ffae07b1ec687a6"
       },
       "tests/browser/study.spec.ts": {
-        "bytes": 134058,
-        "sha256": "bb9a353daf2e4e0928b0cbacd10d994ad4028a977169d3919bbd5f2ac27166b2"
+        "bytes": 134094,
+        "sha256": "11f7385dfa0b5e748b4604eff2e586fd5b3d69c874ed41991cedb2716349d659"
       },
       "tests/card-libraries.test.ts": {
         "bytes": 4999,

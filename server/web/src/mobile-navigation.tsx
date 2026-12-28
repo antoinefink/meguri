@@ -22,7 +22,8 @@ export function MobileNavigation({ brand, username, tabs, pages, administration,
 }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), panelId = useId();
-  useEffect(() => setOpen(false), [visit]);
+  // A finished sign-out closes it too: a failed one shows its message under the menu.
+  useEffect(() => { if (!signingOut) setOpen(false); }, [visit, signingOut]);
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => { if (!menu.current?.contains(event.target as Node)) setOpen(false); };

@@ -808,7 +808,7 @@ test("the account menu closes from anywhere, shows a pending sign-out and gives 
   await page.route("**/api/logout", async route => { await held.promise; if (fail) { fail = false; await route.abort("failed"); } else await route.fallback(); });
   await openAccountMenu(page); await panel.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(panel.getByRole("button", { name: "Signing out…", exact: true })).toBeDisabled();
-  held.release(); await expect(page.getByRole("alert")).toBeFocused(); await expect(page).toHaveURL(/\/study$/);
+  held.release(); await expect(page.getByRole("alert")).toBeFocused(); await expect(panel).toHaveCount(0); await expect(page).toHaveURL(/\/study$/);
   await openAccountMenu(page); await page.setViewportSize({ width: 1280, height: 900 });
   await expect(trigger).toHaveCount(0); await expect(page.getByRole("navigation", { name: "Account", exact: true }).getByRole("link")).toHaveCount(5);
   await page.setViewportSize({ width: 390, height: 844 }); await expect(trigger).toHaveAttribute("aria-expanded", "false");
