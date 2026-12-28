@@ -80,6 +80,7 @@ async function fixture(page: Page, origin: string) {
     answerGate: null as Promise<void> | null, prepareGate: null as Promise<void> | null, answerError: false, responseLost: false, answerSession: "", dayChanged: false, changed: false, notCurrent: false, leech: false, limit: false, empty: false, nothing: false,
     overviewError: "", startError: "", prepareError: "", refreshError: "", resumeError: "", resumeResult: "resumed" as "resumed" | "expired" | "displaced", customReceiptOnly: false, recovery: { scope: { all: true } } as Recovery,
     settingsError: "", repeat: false, editConflict: false, actionError: false, actionGone: false, rebuilt: false, endError: "" as "" | "lost" | "session_gone", deckActionError: false, customNone: false, customResponseLost: false, customIncreases: 0, revision: "revision-one", title: "Synthetic front", fields: { Front: "Synthetic front", Back: "Synthetic back" },
+    activity: [{ day: 0, new: 2, learning: 4, review: 6 }, { day: -1, new: 1, learning: 0, review: 17 }],
     history: [] as Head[], receipts: new Map<string, object>(), customReceipts: new Map<string, object>(), actionReceipts: new Map<string, Head>(), syncedWrites: [] as object[], deckActions: [] as object[],
   };
   const overview = (): Overview => ({ generation: state.generation, server_now: now,
@@ -87,7 +88,7 @@ async function fixture(page: Page, origin: string) {
       children: [{ deck_id: "11", name: "Languages::Words", filtered: false, counts: state.nothing ? { new: 0, learning: 0, review: 0 } : { new: 1, learning: 0, review: 2 }, total_cards: 12, suspended: 1, buried: 1, children: [] }] },
       { deck_id: "20", name: "Temporary", filtered: true, counts: { new: 0, learning: 0, review: 0 }, total_cards: 0, suspended: 0, buried: 0, children: [] }],
     waiting: state.nothing ? { new: 0, learning: 0, review: 0 } : { new: 2, learning: 1, review: 3 }, estimated_seconds: 180, next_learning_at: null, next_day_at: now + 57600000,
-    studied_today: { cards: 12, milliseconds: 240000 }, activity: [{ day: 0, new: 2, learning: 4, review: 6 }, { day: -1, new: 1, learning: 0, review: 17 }] });
+    studied_today: { cards: 12, milliseconds: 240000 }, activity: state.activity });
   const started = (): Started => ({ session_id: state.session, generation: state.generation, head: structuredClone(state.head), resumed: true, studied: { ...state.studied }, time_limit_seconds: 1200, recovery: state.recovery });
   await page.context().addCookies([{ name: "__Host-meguri-session", value: "synthetic-study-cookie", url: origin, secure: true, httpOnly: true, sameSite: "Strict" }]);
   await page.route("**/api/**", async route => {
@@ -520,6 +521,17 @@ test("a later card replaces queued answer audio before the preserved clip ends",
   await expect(question(page, "2")).toBeVisible(); await expect(page.getByRole("button", { name: "Show answer", exact: true })).toBeEnabled();
   await page.evaluate(() => window.__studyAudio.players[0]!.end());
   await expect.poll(() => page.evaluate(() => window.__studyAudio.played)).toEqual(["q1-first", "q2-first"]);
+});
+test("activity shades heavy study days relative to each other", async ({ page, baseURL }, info) => {
+  const state = await fixture(page, baseURL!);
+  state.activity = Array.from({ length: 175 }, (_, index) => ({ day: -index, new: 0, learning: 0, review: 200 + index * 37 % 175 }));
+  await page.goto("/"); const grid = page.getByRole("grid"); await expect(grid).toBeVisible();
+  const colors = new Set<string>();
+  for (const level of [1, 2, 3, 4]) {
+    const cells = grid.locator(`.l${level}`); expect(await cells.count()).toBeGreaterThan(35);
+    colors.add(await cells.first().evaluate(cell => getComputedStyle(cell).backgroundColor));
+  }
+  expect(colors.size).toBe(4); await capture(page, info, "activity-levels");
 });
 for (const width of [1280, 390, 320]) {
   test(`study, deck, activity and settings at ${width}px`, async ({ page, baseURL }, info) => {

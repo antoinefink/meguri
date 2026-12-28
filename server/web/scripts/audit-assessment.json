@@ -239,8 +239,8 @@
         "sha256": "e52593b7fc00da8d8354538999bf35e5c6db886bed06c7422823c446457c1d31"
       },
       "src/study-activity.tsx": {
-        "bytes": 3168,
-        "sha256": "42d1fdfdaa2a9201b667699f7c9bf8f7109a37fa6261ef1133f286dffa345894"
+        "bytes": 3271,
+        "sha256": "1174c74da5442ca1552b1d6f00fa2d45c39b55433ed1f047b4f10cc5281144a4"
       },
       "src/study-api.ts": {
         "bytes": 2091,
@@ -269,6 +269,10 @@
       "src/study-frame.tsx": {
         "bytes": 8607,
         "sha256": "98aec7374a813c4aa7c4a5a330003fd27f2f0686651d8f4620c1e86363d33846"
+      },
+      "src/study-levels.ts": {
+        "bytes": 672,
+        "sha256": "bc594d60288d3738a67876013ffdabee4fb92f78783061bf12aae11a2a65f81c"
       },
       "src/study-preferences.ts": {
         "bytes": 1125,
@@ -379,8 +383,8 @@
         "sha256": "bfd50acf7ce20e7a1c2ff8469a57cd0b26768c483cd3590e5bfc0a92073fbbfa"
       },
       "tests/browser/study.spec.ts": {
-        "bytes": 134094,
-        "sha256": "11f7385dfa0b5e748b4604eff2e586fd5b3d69c874ed41991cedb2716349d659"
+        "bytes": 134849,
+        "sha256": "8b72b7b20709536441a36c240f91b65b15604fc8d0052d1b6599937f872c2f3d"
       },
       "tests/card-libraries.test.ts": {
         "bytes": 4999,
@@ -409,6 +413,10 @@
       "tests/study-frame.test.ts": {
         "bytes": 12533,
         "sha256": "6f34179c0ed8f471e20b5e59ab44ffaa1722fe2332c74e29929a173d041f6845"
+      },
+      "tests/study-levels.test.ts": {
+        "bytes": 921,
+        "sha256": "d9bda60a7cdb1ff74d61f8a7e7db71892acc7bfa9e31de871aa35d7d3137137a"
       },
       "tsconfig.json": {
         "bytes": 499,
