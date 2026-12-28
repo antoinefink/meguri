@@ -143,8 +143,8 @@
         "sha256": "4457a176ca6fdca88a86c2a51fd03cf2d58960d77ae80fc43720e05ef099edca"
       },
       "src/app.tsx": {
-        "bytes": 16279,
-        "sha256": "4f140410c166bc919e7ca719015cc990691588eceb9e9a06eb2277ef922d1a2d"
+        "bytes": 16297,
+        "sha256": "d37d5af45b110c8b381e2c1002a7ce3169ccd2131ec68b636cd1c191d27f87fc"
       },
       "src/apple-touch-icon.png": {
         "bytes": 50588,
@@ -183,8 +183,8 @@
         "sha256": "742e4ffc139cd94812762af5365279ed018ce2fd722606ad7a86037dfea2d66d"
       },
       "src/forms.tsx": {
-        "bytes": 13894,
-        "sha256": "a5f7709eae5ab0d8423d21f16fc2319ef1f4e04da8651a3a50060d0e8dd9eead"
+        "bytes": 14073,
+        "sha256": "949ae50d5aa8b147932f626c0e9b53216ee9c59ce9951a96b1fddf54e52c979f"
       },
       "src/mount.tsx": {
         "bytes": 222,
@@ -203,8 +203,8 @@
         "sha256": "1710356f4ba544559ca2489c563cfe9c262d09eadb62916a67dd06d8a15b0073"
       },
       "src/security.tsx": {
-        "bytes": 26422,
-        "sha256": "62f2d3f2983c39efa6f8f6429e53bec704595cdbc17ba304cc409cd449c9e4cc"
+        "bytes": 26508,
+        "sha256": "593075c4965d920125ee27a0d3f57e421a3da6e1cf4f356e20e6530702da6db6"
       },
       "src/storage.ts": {
         "bytes": 346,
@@ -235,8 +235,8 @@
         "sha256": "2fa8c6ba36befda67d59ee19df336227eb4273d9a2e06048e09bb391b4c81945"
       },
       "tests/browser/api-keys.spec.ts": {
-        "bytes": 7652,
-        "sha256": "8b9a0c49532eb25d9fe40fab650d569de8158098c1151a2e92ffb9cdcf1a2a7d"
+        "bytes": 7726,
+        "sha256": "bebeedcf24fe77133fc86ae702b1b6e29504a69ff9a012469c85a5fc389bddd1"
       },
       "tests/browser/backup-storage.spec.ts": {
         "bytes": 5210,
@@ -296,7 +296,7 @@
       },
       "upstream-records.json": {
         "bytes": 7382,
-        "sha256": "369d591fb95b45e5dff2c5d9ef90716117193daa681450bfbe95817a729b4be4"
+        "sha256": "436389af40cd14e1132c9f4325c3f0a2c3436236d3996c86260d5cebd096823b"
       },
       "vite.config.ts": {
         "bytes": 1520,

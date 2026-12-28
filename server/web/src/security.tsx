@@ -219,7 +219,7 @@ function PasswordCard({ onSignedOut, ...shared }: Shared & { onSignedOut: (messa
         return;
       }
       if (!alive.current) return;
-      clear(); onSignedOut("Password replaced. Sign in with your new password. Every browser, app and MCP connection was signed out.");
+      clear(); onSignedOut(`Password replaced. Sign in with your new password. Every browser, app and MCP connection was signed out.${apiKeys ? " API keys keep working." : ""}`);
     } } : { name: "save", proof: true, run: async () => {
       await api("/api/me/password/set", { new_password: password }, undefined, me.id);
       if (!alive.current) return;
@@ -253,7 +253,7 @@ function PasswordCard({ onSignedOut, ...shared }: Shared & { onSignedOut: (messa
           <div className="actions"><Button variant="outline" data-control="cancel" aria-disabled={busy} onClick={() => { if (!busy) closeRemoval(); }}>Cancel</Button>
             <Button ref={acting} variant="destructive" aria-disabled={busy} onClick={() => void attempt({ name: "remove", proof: true, run: async () => {
               await api("/api/me/password/remove", {}, undefined, me.id);
-              if (alive.current) onSignedOut("Password removed. Sign in with your passkey.");
+              if (alive.current) onSignedOut(`Password removed. Sign in with your passkey.${apiKeys ? " API keys keep working." : ""}`);
             } })}>{pending === "remove" ? "Removing…" : "Confirm remove password"}</Button></div>
         </section>}
       </div>}

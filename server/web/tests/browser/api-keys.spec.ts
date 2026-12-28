@@ -85,6 +85,7 @@ test("a key is created, shown once, used, kept through a password change and rev
     await page.getByLabel("Current password", { exact: true }).fill(password);
     await page.getByLabel("New password", { exact: true }).fill(changed); await page.getByLabel("Confirm new password", { exact: true }).fill(changed);
     await page.getByRole("button", { name: "Replace password and sign out", exact: true }).click(); await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByText("API keys keep working.")).toBeVisible();
     expect((await call(write, "list_decks_and_note_types")).status()).toBe(200);
 
     await signIn(page, username, changed);

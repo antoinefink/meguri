@@ -12,7 +12,8 @@ Two separate read-only agents reviewed `9a39efc8`. The implementing session read
 
 - Security and correctness: no authority bypass, and no key that outlives its revocation. A data reset or backup restore during a call answered 401 for a key that still worked; it is now a conflict. Revoking a key while the page asked for proof dropped the pending creation; rows now wait. Last use was recorded for a refused write only with logging on; it is now always recorded.
 - Documentation and privacy: `store_media` saves without a preview, `recover-admin` keeps keys, and an older release cannot end them. The README and contract now say so.
-- CodeRabbit: the contract said that every listed event ends work in progress. It now names those that do.
+- CodeRabbit: the contract said that every listed event ends work in progress. It now names those that do. Notices after a password change or reset now say that API keys keep working.
+- Privacy: the documentation reviewer read every changed file at `9a39efc8` and again at `681c6227` and classified all of them as public.
 
 ## Verification
 
