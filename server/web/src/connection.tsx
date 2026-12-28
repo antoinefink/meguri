@@ -4,6 +4,7 @@ import { accessLabel, api, ApiError, asError, errorMessage, legacyMCPDescription
 import type { AppCode, MCPGrant, MCPGrants, MCPRevocation, Me, Security } from "./api";
 import { ConfirmIdentity, useAccountAction } from "./passkey-ui";
 import type { PasskeySupport } from "./passkeys";
+import { ApiKeys } from "./api-keys";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CopyValue, Outcome } from "./ui";
 import type { OutcomeValue } from "./ui";
 
@@ -88,7 +89,7 @@ function ConnectionDetails({ me, support, sessionLoss }: { me: Me; support: Pass
 }
 
 // App keys this screen by account ID and visit, so identity changes discard its state.
-export function Connection({ me, support, sessionLoss, refreshIdentity }: { me: Me; support: PasskeySupport; sessionLoss: () => void; refreshIdentity: () => void }) {
+export function Connection({ me, support, apiKeys, sessionLoss, refreshIdentity }: { me: Me; support: PasskeySupport; apiKeys: boolean; sessionLoss: () => void; refreshIdentity: () => void }) {
   const [grants, setGrants] = useState<MCPGrant[] | null>(null), [loading, setLoading] = useState(true), [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<OutcomeValue | null>(null);
   const section = useRef<HTMLElement>(null), busy = useRef(false), alive = useRef(true), focusIndex = useRef<number | null>(null);
@@ -155,5 +156,6 @@ export function Connection({ me, support, sessionLoss, refreshIdentity }: { me: 
           : grants && grants.length > 0 && <ul className="grant-list">{grants.map(grant => <GrantRow key={grant.id} grant={grant} pending={pending} revoke={() => revoke(grant)} />)}</ul>}
       </CardContent>
     </Card>
+    {apiKeys && <ApiKeys me={me} support={support} sessionLoss={sessionLoss} />}
   </div>;
 }

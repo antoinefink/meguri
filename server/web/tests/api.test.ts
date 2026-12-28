@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from "node:test";
 import assert from "node:assert/strict";
-import { api, ApiError, errorMessage, parseBackupHistory } from "../src/api.js";
+import { api, ApiError, errorMessage, parseApiKeys, parseBackupHistory, parseNewApiKey } from "../src/api.js";
 test("W3 requests use exact envelopes, same-origin cookies, no-store and no automatic reissue", async t => {
   const cases: [string, object | undefined, unknown][] = [
     ["/api/status", undefined, { setup_required: true }],
@@ -91,4 +91,14 @@ test("backup requests bind the displayed account while restore keeps its empty J
   await api("/api/me/backups", undefined, undefined, "account-a");
   await api("/api/me/backups/point/restore", {}, undefined, "account-a");
   assert.deepEqual(calls, ["/api/me/backups", "/api/me/backups/point/restore"]);
+});
+test("API key answers are checked and belong to the shown account", () => {
+  const details = { id: "key-id", name: "Script", access: "read", created_at: "2026-12-28T00:00:00Z", last_used_at: null }, key = `meguri_${"a".repeat(43)}`;
+  assert.deepEqual(parseApiKeys({ account_id: "a", keys: [details] }, "a"), [details]);
+  assert.deepEqual(parseNewApiKey({ account_id: "a", key, details }, "a"), { key, details });
+  const code = (expected: string) => (error: unknown) => error instanceof ApiError && error.code === expected;
+  assert.throws(() => parseApiKeys({ account_id: "b", keys: [] }, "a"), code("stale_authority"));
+  assert.throws(() => parseNewApiKey({ account_id: "b", key, details }, "a"), code("stale_authority"));
+  for (const bad of [{ ...details, access: "manage" }, { ...details, id: "" }, { ...details, last_used_at: "never" }]) assert.throws(() => parseApiKeys({ account_id: "a", keys: [bad] }, "a"), code("invalid_response"));
+  assert.throws(() => parseNewApiKey({ account_id: "a", key: "meguri_short", details }, "a"), code("invalid_response"));
 });

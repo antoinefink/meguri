@@ -76,6 +76,7 @@ impl Error {
             | "sole_administrator"
             | "passkey_exists"
             | "passkey_limit"
+            | "api_key_limit"
             | "last_sign_in_method"
             | "password_exists"
             | "stale_authority" | "backup_storage_permanent" => StatusCode::CONFLICT,

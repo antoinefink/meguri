@@ -9,6 +9,7 @@ impl DataRoot {
         if matches!(version, 4 | 5 | 6 | 7 | 8 | 9) {
             let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute_batch(include_str!("oauth-management.sql"))?;
+            tx.execute_batch(include_str!("api-keys.sql"))?;
             tx.commit()?;
             return Ok(());
         }
@@ -16,6 +17,7 @@ impl DataRoot {
         let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(include_str!("oauth.sql"))?;
         tx.execute_batch(include_str!("oauth-management.sql"))?;
+        tx.execute_batch(include_str!("api-keys.sql"))?;
         crate::accounts::phase("oauth_migration_before_commit")?;
         tx.commit()?;
         self.check_initialized()

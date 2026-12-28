@@ -555,6 +555,7 @@ fn mutation(path: &str) -> bool {
             | "/api/me/password/set"
             | "/api/me/password/remove"
             | "/api/me/app-code"
+            | "/api/me/api-keys"
             | "/api/me/sign-out-everywhere"
             | "/api/admin/invitations"
             | "/api/admin/backup-storage"
@@ -566,8 +567,8 @@ fn mutation(path: &str) -> bool {
         .strip_prefix("/api/admin/accounts/")
         .and_then(|s| s.split_once('/'))
         .is_some_and(|(id, action)| !id.is_empty() && matches!(action, "reset" | "reset-data" | "disable" | "delete"))
-        || path.strip_prefix("/api/me/mcp-grants/").and_then(|s| s.split_once('/'))
-            .is_some_and(|(id, action)| !id.is_empty() && action == "revoke")
+        || ["/api/me/mcp-grants/", "/api/me/api-keys/"].iter().filter_map(|prefix| path.strip_prefix(prefix)).filter_map(|s| s.split_once('/'))
+            .any(|(id, action)| !id.is_empty() && action == "revoke")
 }
 async fn dispatch(
     service: &Arc<Service>,
@@ -601,7 +602,7 @@ async fn dispatch(
                 ))
             }
             "/api/status" => Ok(data(
-                serde_json::json!({"setup_required":service.status().await?,"passkeys":service.passkeys_available()}),
+                serde_json::json!({"setup_required":service.status().await?,"passkeys":service.passkeys_available(),"api_keys":true}),
                 false,
             )),
             "/api/me" => {
@@ -630,6 +631,10 @@ async fn dispatch(
             "/api/me/mcp-grants" => {
                 let a = authority(service, &parts.headers).await?;
                 Ok(data(service.oauth_grants(a).await?, false))
+            }
+            "/api/me/api-keys" => {
+                let a = displayed(service, &parts.headers).await?;
+                Ok(data(service.api_keys(a).await?, false))
             }
             "/api/admin/backup-storage" => {
                 let a = authority(service, &parts.headers).await?;
@@ -828,6 +833,11 @@ async fn dispatch(
             let a = displayed(service, &parts.headers).await?;
             Ok(data(service.app_code(a).await?, true))
         }
+        "/api/me/api-keys" => {
+            let body: crate::accounts::oauth::keys::CreateKey = parse(bytes)?;
+            let a = displayed(service, &parts.headers).await?;
+            Ok(data(service.create_api_key(a, body).await?, true))
+        }
         "/api/admin/backup-storage" => {
             let body: crate::backup_storage::Destination = parse(bytes)?;
             let a = authority(service, &parts.headers).await?;
@@ -870,6 +880,13 @@ async fn dispatch(
                     let _: Empty = parse(bytes)?;
                     let a = authority(service, &parts.headers).await?;
                     return Ok(data(service.oauth_revoke(a, id.into()).await?, false));
+                }
+            }
+            if let Some((id, "revoke")) = path.strip_prefix("/api/me/api-keys/").and_then(|s| s.split_once('/')) {
+                if !id.is_empty() {
+                    let _: Empty = parse(bytes)?;
+                    let a = displayed(service, &parts.headers).await?;
+                    return Ok(data(service.revoke_api_key(a, id.into()).await?, false));
                 }
             }
             if let Some(suffix) = path.strip_prefix("/api/admin/accounts/") {

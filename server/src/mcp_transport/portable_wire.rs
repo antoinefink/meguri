@@ -167,22 +167,13 @@ pub(super) fn validate(headers: &impl Headers, value: Value, bytes: &[u8]) -> Re
             if !members(params, &["name", "arguments", "_meta"]) { return Err(params_error()); }
             let name = params.get("name").and_then(Value::as_str).ok_or_else(params_error)?;
             if descriptors::access(name).is_none() { return Err(params_error()); }
-            // Parse original argument bytes before transport map conversion.
-            // The bounded JSON preflight has also rejected nested duplicates.
-            let raw_validation = backend_arguments(bytes, name);
-            #[cfg_attr(not(meguri_native_server), allow(unused_mut))]
-            let mut arguments = match params.get("arguments") {
+            let arguments = match params.get("arguments") {
                 Some(v) => v.as_object().ok_or_else(params_error)?.clone(),
                 None => Map::new(),
             };
-            #[cfg(meguri_native_server)]
-            super::activity::take_purpose(&mut arguments).map_err(|_|
-                rpc_error(200, id.clone(), -32602, V::Arguments))?;
-            let null = arguments.values().any(contains_null);
-            let call = inputs::parse(name, arguments).map_err(|reason|
-                rpc_error(200, id.clone(), -32602, reason))?;
-            if null { return Err(rpc_error(200, id.clone(), -32602, V::Arguments)); }
-            raw_validation.map_err(|_| rpc_error(200, id.clone(), -32602, V::Arguments))?;
+            let call = original_arguments(bytes).map_err(|()| V::Arguments)
+                .and_then(|raw| tool_call(name, arguments, raw))
+                .map_err(|reason| rpc_error(200, id.clone(), -32602, reason))?;
             Operation::Call { name:name.to_owned(), call }
         }
         _ => return Err(rpc_error(404, id, -32601, V::Method)),
@@ -191,8 +182,20 @@ pub(super) fn validate(headers: &impl Headers, value: Value, bytes: &[u8]) -> Re
     Ok(Dispatch { id, modern, operation })
 }
 
-fn backend_arguments(bytes: &[u8], name: &str) -> Result<(), ()> {
-    use crate::collection::mcp;
+/// One tool's parsed arguments with their original bytes, whatever carried them.
+pub(super) fn tool_call(name: &str, #[cfg_attr(not(meguri_native_server), allow(unused_mut))] mut arguments: Map<String, Value>, raw: &[u8]) -> Result<ToolCall, V> {
+    // Parse original argument bytes before transport map conversion.
+    // The bounded JSON preflight has also rejected nested duplicates.
+    let raw_validation = backend_arguments(raw, name);
+    #[cfg(meguri_native_server)]
+    super::activity::take_purpose(&mut arguments).map_err(|()| V::Arguments)?;
+    let null = arguments.values().any(contains_null);
+    let call = inputs::parse(name, arguments)?;
+    if null { return Err(V::Arguments); }
+    raw_validation.map_err(|()| V::Arguments)?;
+    Ok(call)
+}
+fn original_arguments(bytes: &[u8]) -> Result<&[u8], ()> {
     use serde::Deserialize;
     use serde_json::value::RawValue;
     #[derive(Deserialize)]
@@ -200,7 +203,11 @@ fn backend_arguments(bytes: &[u8], name: &str) -> Result<(), ()> {
     #[derive(Deserialize)]
     struct Arguments<'a> { #[serde(borrow)] arguments: Option<&'a RawValue> }
     let envelope: Envelope<'_> = serde_json::from_slice(bytes).map_err(|_| ())?;
-    let raw = envelope.params.arguments.map_or("{}", RawValue::get).as_bytes();
+    Ok(envelope.params.arguments.map_or("{}", RawValue::get).as_bytes())
+}
+fn backend_arguments(raw: &[u8], name: &str) -> Result<(), ()> {
+    use crate::collection::mcp;
+    use serde::Deserialize;
     #[cfg(meguri_native_server)]
     let raw = super::activity::without_purpose(raw);
     #[cfg(meguri_native_server)]

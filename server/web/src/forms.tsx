@@ -25,11 +25,12 @@ const passkeyDescriptions: Record<FormMode, string> = {
   invite: "Choose a username and how you will sign in to accept your invitation.",
   reset: "Choose how you will sign in from now on. This replaces your password and every passkey, and signs out every browser, app and MCP connection. It does not enable a disabled account."
 };
-export function CredentialsForm({ mode, token, clearToken, onLogin, onSuccess, link, support, compactLoginCopy, setupDeployment }: {
+export function CredentialsForm({ mode, token, clearToken, onLogin, onSuccess, link, support, compactLoginCopy, setupDeployment, apiKeys = false }: {
   mode: FormMode; token: string; clearToken: () => void; onLogin: (me: Me) => void;
   onSuccess: (message: string) => void; support: PasskeySupport; link: (path: string, label: string) => ReactNode;
   compactLoginCopy?: { description: ReactNode };
   setupDeployment?: "cloudflare" | undefined;
+  apiKeys?: boolean;
 }) {
   const prefix = useId();
   const [username, setUsername] = useState("");
@@ -107,8 +108,9 @@ export function CredentialsForm({ mode, token, clearToken, onLogin, onSuccess, l
       else await api(mode === "setup" ? "/api/setup" : "/api/invitations/claim", { token: secret, username: canonicalUsername(username), ...proof });
       if (!alive.current) return;
       made.current.clear(); clearPasswords(); setManualToken(""); clearToken();
-      if (withPasskey) onSuccess(mode === "reset" ? "Passkey created. Sign in with it. Your earlier sign-in methods no longer work, and every browser, app and MCP connection was signed out." : "Account ready. Sign in with the passkey you just created.");
-      else onSuccess(mode === "reset" ? "Password replaced. Sign in with your new password. Every browser, app and MCP connection was signed out." : "Account ready. Sign in with the username and password you chose.");
+      const kept = apiKeys ? " API keys keep working: revoke them on the Connection page if someone else may have them." : "";
+      if (withPasskey) onSuccess(mode === "reset" ? `Passkey created. Sign in with it. Your earlier sign-in methods no longer work, and every browser, app and MCP connection was signed out.${kept}` : "Account ready. Sign in with the passkey you just created.");
+      else onSuccess(mode === "reset" ? `Password replaced. Sign in with your new password. Every browser, app and MCP connection was signed out.${kept}` : "Account ready. Sign in with the username and password you chose.");
     } catch (caught) {
       if (!alive.current) return;
       if (caught instanceof PasskeyError) { setOutcome(caught.reason === "blocked" ? { text: caught.message } : failure(caught)); return; }

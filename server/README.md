@@ -211,6 +211,28 @@ Each account has a separate recovery store for up to 16 safety points and 512 Mi
 Each point holds a collection of up to 64 MiB and a manifest of up to 32 MiB. The server verifies each file. Up to 1,024 names and 64 MiB of media fit inline. Larger libraries use the account’s immutable local media files, with up to 100,000 names including aliases and tombstones, 100 MiB per file and 8 GiB total. While any such point exists, cleanup defers reclaiming indexed media for that account. Protect and back up the entire server volume together. If the server cannot secure recovery, the preview returns `safety_unavailable` before changing the collection.
 Native previews journal only touched keyed rows, including newly inserted review logs. Old review history does not consume row-image budgets. Ordinary tag application, state changes, card flags, moves, due changes, deck edits, filtered-deck operations and eligible atomic plans use a trusted projection of targets and dependencies, without copying or capping the source database. Eligible undo previews of targeted operations use the same projection and recheck exact post-state and original dependencies against the source. Projections cap at 200,000 total rows / 128 MiB across tables, with a separate 50,000-card cap including siblings and at most 2,048 siblings per note. Filtered-deck create/rebuild projects the bounded source card set; empty projects current/original members. Order zero also requires the latest review-log ID per candidate, including prior members whose restored state can change search membership. A `rated:` condition needs at most one matching review row per candidate and condition. Other predicates and sort orders leave historical events out of staging. Oversized sets are refused, never silently truncated. This supports collections above 100,000 history rows and 16 MiB. Tag removal, including within an atomic plan, requires full safety staging and a verified safety point rather than the targeted projection. CSS/options-only note-type previews retain the narrower 758-row / 4 MiB dependency limit. Other actions use private SQLite staging up to 256 MiB, with no collection row cap. Destructive safety copies remain mandatory and independent of preview staging. Plans cap at 30,000 changed rows / 16 MiB serialized images. Measured size refusals include `error.actual`, `error.limit` and `error.unit`, with no content. Plan storage admits 256 per grant, 1,024 globally / 64 MiB. Receipts cap at 768 / 48 MiB per account and 1,024 / 64 MiB globally. Exhaustion refuses admission. Keep external bookkeeping with the volume, never edit it to clear a fence.
 
+### Connect another application with an API key
+
+On the native server, the **API keys** card of the Connection page creates a key with **Read** or **Read + Write** access. The key is shown once. Every tool of the [collection MCP](#collection-mcp-shipped-tools-and-recovery) is then one address that takes and returns JSON:
+
+```sh
+ORIGIN=https://sync.example.test   # this server's address
+KEY=meguri_...                     # the key you copied
+curl "$ORIGIN/api/v1/search_notes" -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" -d '{"query":"aprovechar"}'
+curl -X POST "$ORIGIN/api/v1/get_deck_tree" -H "Authorization: Bearer $KEY"
+```
+
+`$ORIGIN/api/v1/openapi.json` describes all of them for tools that import OpenAPI. `create_note`, `edit_note` and `store_media` save at once, and `prepare_media_upload` only prepares an upload. Other changes return a preview with a `plan_id`; send it to `apply_changes` with a `request_id` of your own to commit it. Failures have an HTTP error status and `{"error":{"code","message"}}`. On 503 `busy`, wait a second and try again. MCP clients that accept a fixed bearer can use the same key at `/mcp`.
+
+- A key keeps working after a password change, **Sign out everywhere** and a restart, until you revoke it. Previews, cursors and downloads that were in progress may have to be started again. Disabling or deleting the account and an offline safety restore end its keys.
+- A Read key can download the whole collection. Give each application its own key, keep keys out of URLs and web pages, and use the API from servers, scripts or native applications: it sends no CORS headers.
+- API and MCP requests share twelve slots. Device sync has priority over both.
+- `recover-admin` keeps API keys too. If someone else may have had access to the account, also revoke its keys.
+- A release without API keys ignores them, and cannot end them when it disables an account or restores a safety point. Revoke keys before a downgrade unless they should work again after the next upgrade.
+
+Contract: `specs/servers/meguri-sync-api.md`.
+
 ### Append fields to a note type
 
 Sync every device first and pause other edits and transfers. In the native `update_note_type` preview, pass `append_fields` in order and explicitly acknowledge the one-way full sync with `full_sync_ok: true`. Each field accepts the same options as on creation. You can patch existing templates by ordinal and supply CSS in the same preview. Read the current formats with `get_note_type` first. Each supplied format replaces that entire side.

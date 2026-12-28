@@ -12,6 +12,8 @@ pub mod cold_start;
 
 #[path = "accounts.rs"]
 pub mod accounts;
+#[path = "api_keys.rs"]
+pub mod api_keys;
 #[path = "auth.rs"]
 pub mod auth;
 #[path = "backup_storage.rs"]

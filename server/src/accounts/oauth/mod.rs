@@ -3,6 +3,7 @@
 mod policy;
 mod tokens;
 mod clients;
+pub(crate) mod keys;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -278,10 +279,13 @@ impl Service {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Credential { Grant, Key }
 /// This authority cannot be converted to native sync authority. The adapter
 /// derives account/storage selection only from account_id(), never tool input.
 #[derive(Clone)]
 pub(crate) struct Authority {
+    credential: Credential,
     id: String,
     generation: i64,
     data_epoch: i64,
@@ -321,7 +325,7 @@ impl Authority {
 }
 fn resolve_authority(c: &Connection, hash: [u8;32]) -> Result<Authority> {
     let mut authority = c.query_row("SELECT g.account_id,g.generation,g.id,g.client,g.resource,g.write_scope,t.expires_at,EXISTS(SELECT 1 FROM oauth_management m WHERE m.grant_id=g.id),EXISTS(SELECT 1 FROM oauth_preview_media p WHERE p.grant_id=g.id),EXISTS(SELECT 1 FROM oauth_permissions_v2 v WHERE v.grant_id=g.id) FROM oauth_tokens t JOIN oauth_grants g ON g.id=t.grant_id JOIN accounts a ON a.id=g.account_id WHERE t.hash=?1 AND t.kind='access' AND t.consumed=0 AND t.expires_at>?2 AND g.expires_at>?2 AND g.revoked=0 AND a.enabled=1 AND a.provisioning_state='ready' AND a.generation=g.generation",
-        params![hash.as_slice(),now()],|r| Ok(Authority {data_epoch:0,id:r.get(0)?,generation:r.get(1)?,grant:r.get(2)?,client:r.get(3)?,resource:r.get(4)?,write:r.get(5)?,expires:r.get(6)?,manage:r.get::<_,bool>(5)? && (r.get::<_,bool>(7)? || r.get::<_,bool>(9)?),allow_media:r.get(8)?,permissions_v2:r.get(9)?,required:Access::Read,hash}))
+        params![hash.as_slice(),now()],|r| Ok(Authority {credential:Credential::Grant,data_epoch:0,id:r.get(0)?,generation:r.get(1)?,grant:r.get(2)?,client:r.get(3)?,resource:r.get(4)?,write:r.get(5)?,expires:r.get(6)?,manage:r.get::<_,bool>(5)? && (r.get::<_,bool>(7)? || r.get::<_,bool>(9)?),allow_media:r.get(8)?,permissions_v2:r.get(9)?,required:Access::Read,hash}))
         .optional()?.ok_or(Error::new("invalid_token"))?;
     authority.data_epoch = crate::storage::reset::admitted_epoch(c, &authority.id)?;
     Ok(authority)
@@ -331,7 +335,13 @@ fn resolve_authority(c: &Connection, hash: [u8;32]) -> Result<Authority> {
 /// the final write check and retain it through durable collection commit.
 pub(crate) fn check_authority(c: &Connection, original: &Authority, write: bool) -> Result<()> {
     admission(c)?;
-    let a = resolve_authority(c,original.hash)?;
+    let a = match original.credential {
+        Credential::Grant => resolve_authority(c,original.hash)?,
+        Credential::Key => keys::resolve(c,original.hash)?,
+    };
+    // A key outlives a password change and a data reset, but work begun
+    // before them does not.
+    if original.credential == Credential::Key && (a.generation != original.generation || a.data_epoch != original.data_epoch) { return Err(Error::new("conflict")); }
     if a.data_epoch != original.data_epoch || a.id != original.id || a.generation != original.generation || a.grant != original.grant
         || a.client != original.client || a.resource != original.resource || a.write != original.write || a.manage != original.manage || a.allow_media != original.allow_media || a.permissions_v2 != original.permissions_v2 || a.expires != original.expires
     { return Err(Error::new("invalid_token")); }
@@ -341,6 +351,13 @@ pub(crate) fn check_authority(c: &Connection, original: &Authority, write: bool)
 /// Pending machine uploads survive access-token rotation, but never their grant,
 /// credential generation, reset epoch, or grant expiry. No bearer is substituted.
 pub(crate) fn check_upload_binding(c: &Connection, original: &Authority) -> Result<()> {
+    if original.credential == Credential::Key {
+        // The original call already required write access, which never changes.
+        return check_authority(c,original,true).map_err(|e| match e.code {
+            "invalid_token" | "insufficient_scope" | "conflict" => Error::new("capability_invalid"),
+            _ => e,
+        });
+    }
     admission(c)?;
     let valid: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM oauth_grants g JOIN accounts a ON a.id=g.account_id WHERE g.id=?1 AND g.account_id=?2 AND g.generation=?3 AND g.client=?4 AND g.resource=?5 AND g.write_scope=1 AND g.revoked=0 AND g.expires_at>?6 AND a.generation=g.generation AND a.enabled=1 AND a.provisioning_state='ready')",
         params![original.grant, original.id, original.generation, original.client, original.resource, now()], |r| r.get(0))?;
@@ -350,6 +367,7 @@ pub(crate) fn check_upload_binding(c: &Connection, original: &Authority) -> Resu
 impl Service {
     pub(crate) async fn mcp_authority(&self, token: &str, required_access: impl Into<Access>) -> Result<Authority> {
         let required_access = required_access.into();
+        if token.starts_with(keys::PREFIX) { return self.api_authority(token,required_access).await; }
         let hash = secret_hash(token,"invalid_token")?;
         let resource = format!("{}/mcp",self.config.origin());
         self.metadata.run(move |c| {
@@ -359,6 +377,10 @@ impl Service {
             if a.resource != resource { return Err(Error::new("invalid_token")); }
             a.require(required_access)
         }).await
+    }
+    /// Keys only: an OAuth access token is bound to the /mcp resource.
+    pub(crate) async fn api_authority(&self, token: &str, access: Access) -> Result<Authority> {
+        self.key_authority(keys::digest(token).ok_or(Error::new("invalid_token"))?,access).await
     }
     /// Recheck the original bearer, never substitute a newly resolved grant.
     /// Call at collection admission and immediately before commit; for reads,

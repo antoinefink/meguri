@@ -13,7 +13,7 @@ import type { OutcomeValue } from "./ui";
 const maximumPasskeys = 20;
 // Always from the current state: an action can outlive the render that started it.
 type Update = (change: (current: SignInMethods) => Partial<SignInMethods>) => void;
-type Shared = { me: Me; methods: SignInMethods; support: PasskeySupport; reload: () => Promise<SignInMethods>; update: Update; sessionLoss: () => void };
+type Shared = { me: Me; methods: SignInMethods; support: PasskeySupport; apiKeys: boolean; reload: () => Promise<SignInMethods>; update: Update; sessionLoss: () => void };
 
 function PasskeyDate({ value }: { value: string }) {
   return <time dateTime={value}>{new Date(value).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</time>;
@@ -188,7 +188,7 @@ function PasskeysCard(shared: Shared) {
 }
 
 function PasswordCard({ onSignedOut, ...shared }: Shared & { onSignedOut: (message: string) => void }) {
-  const { me, methods, support, update } = shared, prefix = useId();
+  const { me, methods, support, apiKeys, update } = shared, prefix = useId();
   const [current, setCurrent] = useState(""), [password, setPassword] = useState(""), [confirmation, setConfirmation] = useState("");
   const [removing, setRemoving] = useState(false);
   const { attempt, pending, asking, stopAsking, confirm, outcome, setOutcome, alive, acting } = useConfirm(shared, removing ? "Meguri asks for this before removing your password." : "Meguri asks for this before adding a way to sign in.", () => { focusNext.current = removing ? "remove" : "submit"; setRemoving(false); });
@@ -219,7 +219,7 @@ function PasswordCard({ onSignedOut, ...shared }: Shared & { onSignedOut: (messa
         return;
       }
       if (!alive.current) return;
-      clear(); onSignedOut("Password replaced. Sign in with your new password. Every browser, app and MCP connection was signed out.");
+      clear(); onSignedOut(`Password replaced. Sign in with your new password. Every browser, app and MCP connection was signed out.${apiKeys ? " API keys keep working." : ""}`);
     } } : { name: "save", proof: true, run: async () => {
       await api("/api/me/password/set", { new_password: password }, undefined, me.id);
       if (!alive.current) return;
@@ -230,7 +230,7 @@ function PasswordCard({ onSignedOut, ...shared }: Shared & { onSignedOut: (messa
   function closeRemoval() { focusNext.current = "remove"; stopAsking(); setOutcome(null); setRemoving(false); }
   const field = (name: string) => ({ id: `${prefix}-${name}`, name, type: "password", readOnly: busy || (asking !== null && !removing), error: errors[name] });
   return <Card ref={card} tabIndex={-1} aria-labelledby="password"><CardHeader><CardTitle level={2} id="password">Password</CardTitle>
-      <CardDescription>{methods.password ? `Replacing your password signs out every browser, app and MCP connection.${fallback ? " Your passkeys keep working." : ""}`
+      <CardDescription>{methods.password ? `Replacing your password signs out every browser, app and MCP connection.${fallback && apiKeys ? " Your passkeys and API keys keep working." : fallback ? " Your passkeys keep working." : apiKeys ? " Your API keys keep working." : ""}`
         : "This account has no password. You can set one as a second way to sign in, also in your apps. Nothing is signed out."}</CardDescription></CardHeader>
     <CardContent className="stack">
       <form onSubmit={submit} noValidate aria-busy={busy}><FieldGroup>
@@ -248,12 +248,12 @@ function PasswordCard({ onSignedOut, ...shared }: Shared & { onSignedOut: (messa
           <Button variant="outline" data-control="remove" disabled={!fallback} aria-describedby={`${prefix}-remove`} onClick={() => { if (!busy) { setOutcome(null); setRemoving(true); focusNext.current = "cancel"; } }}>Remove password</Button>
         </> : asking ? confirm : <section className="confirmation" aria-label="Confirm removing your password" onKeyDown={event => { if (event.key === "Escape" && !busy) closeRemoval(); }}>
           <h3>Remove your password?</h3>
-          <p>This signs out every browser, app and MCP connection, including this browser. After that, sign in with a passkey.</p>
+          <p>This signs out every browser, app and MCP connection, including this browser. After that, sign in with a passkey.{apiKeys && " Your API keys keep working."}</p>
           <Outcome value={outcome} />
           <div className="actions"><Button variant="outline" data-control="cancel" aria-disabled={busy} onClick={() => { if (!busy) closeRemoval(); }}>Cancel</Button>
             <Button ref={acting} variant="destructive" aria-disabled={busy} onClick={() => void attempt({ name: "remove", proof: true, run: async () => {
               await api("/api/me/password/remove", {}, undefined, me.id);
-              if (alive.current) onSignedOut("Password removed. Sign in with your passkey.");
+              if (alive.current) onSignedOut(`Password removed. Sign in with your passkey.${apiKeys ? " API keys keep working." : ""}`);
             } })}>{pending === "remove" ? "Removing…" : "Confirm remove password"}</Button></div>
         </section>}
       </div>}
@@ -277,7 +277,7 @@ function SignOutCard({ onSignedOut, ...shared }: Shared & { onSignedOut: (messag
         : asking ? confirm : <section className="confirmation" aria-label="Confirm signing out everywhere" onKeyDown={event => { if (event.key === "Escape" && !busy) close(); }}>
           <h3>Sign out everywhere?</h3>
           <p>This signs out every browser, including this one, and every app and MCP connection. Unused sign-in codes stop working.</p>
-          <p>Your ways to sign in stay the same.</p>
+          <p>Your ways to sign in stay the same.{shared.apiKeys && " API keys keep working: revoke those on the Connection page."}</p>
           <Outcome value={outcome} />
           <div className="actions"><Button variant="outline" aria-disabled={busy} onClick={() => { if (!busy) close(); }}>Cancel</Button>
             <Button ref={acting} variant="destructive" aria-disabled={busy} onClick={() => void attempt({ name: "sign-out", proof: true, run: async () => {
@@ -290,7 +290,7 @@ function SignOutCard({ onSignedOut, ...shared }: Shared & { onSignedOut: (messag
 }
 
 // App keys this screen by account ID and visit, so identity changes discard its state.
-export function Security({ me, support, sessionLoss, onSignedOut }: { me: Me; support: PasskeySupport; sessionLoss: () => void; onSignedOut: (message: string) => void }) {
+export function Security({ me, support, apiKeys, sessionLoss, onSignedOut }: { me: Me; support: PasskeySupport; apiKeys: boolean; sessionLoss: () => void; onSignedOut: (message: string) => void }) {
   const [methods, setMethods] = useState<SignInMethods | null>(null);
   const [outcome, setOutcome] = useState<OutcomeValue | null>(null), alive = useRef(true), changes = useRef(0);
   async function load(signal?: AbortSignal): Promise<SignInMethods> {
@@ -316,7 +316,7 @@ export function Security({ me, support, sessionLoss, onSignedOut }: { me: Me; su
     open(controller.signal);
     return () => { alive.current = false; controller.abort(); };
   }, []);
-  const shared = { me, support, sessionLoss, reload: () => load(), update: (change => { changes.current += 1; setMethods(value => value && { ...value, ...change(value) }); }) satisfies Update };
+  const shared = { me, support, apiKeys, sessionLoss, reload: () => load(), update: (change => { changes.current += 1; setMethods(value => value && { ...value, ...change(value) }); }) satisfies Update };
   return <div className="stack settings-page"><header className="page-heading"><p className="eyebrow">Your account</p><h1>Security</h1><p>{support.server ? "Choose how you sign in to Meguri." : "Change your password, or sign out everywhere."}</p></header>
     {methods ? <>{support.server && <PasskeysCard {...shared} methods={methods} />}<PasswordCard {...shared} methods={methods} onSignedOut={onSignedOut} />
       <SignOutCard {...shared} methods={methods} onSignedOut={onSignedOut} /></>

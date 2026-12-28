@@ -178,7 +178,7 @@ fn verified_until(c: &Connection, session: &[u8; 32]) -> Result<Option<i64>> {
     let at: Option<i64> = c.query_row("SELECT verified_at FROM session_proofs WHERE session=?1", [session.as_slice()], |r| r.get(0)).optional()?;
     Ok(at.map(|at| at + passkey::VERIFIED_SECONDS).filter(|until| *until > now()))
 }
-fn check_verified(c: &Connection, authority: &BrowserAuthority) -> Result<Account> {
+pub(super) fn check_verified(c: &Connection, authority: &BrowserAuthority) -> Result<Account> {
     let account = check_browser(c, authority, "authentication_failed")?;
     verified_until(c, &authority.hash)?.ok_or(Error::new("verification_required"))?;
     Ok(account)
@@ -494,7 +494,7 @@ impl Service {
         }).await
     }
     /// Ends every session, app, code and MCP connection of the account, and
-    /// keeps its sign-in methods.
+    /// keeps its sign-in methods and API keys.
     pub async fn sign_out_everywhere(&self, authority: BrowserAuthority) -> Result<()> {
         let gate = self.barriers.get(&authority.account.identity.id)?;
         let guard = gate.enter().await;

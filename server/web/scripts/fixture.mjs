@@ -86,8 +86,11 @@ async function start(name, port) {
   }
   // Never forward user-supplied proxy authority. The backend stays in the owned namespace.
   const proxy = createServer({ key: await readFile("/tmp/tls/key.pem"), cert: await readFile("/tmp/tls/cert.pem") }, (incoming, outgoing) => {
-    const headers = { ...incoming.headers, "x-forwarded-for": "127.0.0.1", "x-forwarded-proto": "https" };
-    delete headers["x-forwarded-host"];
+    // A spec can name its own synthetic client, so that its sign-ins do not
+    // spend the attempt budget that the other specs share.
+    const client = /^192\.0\.2\.\d{1,3}$/.test(incoming.headers["x-synthetic-client"] ?? "") ? incoming.headers["x-synthetic-client"] : "127.0.0.1";
+    const headers = { ...incoming.headers, "x-forwarded-for": client, "x-forwarded-proto": "https" };
+    delete headers["x-forwarded-host"]; delete headers["x-synthetic-client"];
     const upstream = httpRequest({ hostname: "127.0.0.1", port: packaged ? 8080 : port + 1, method: incoming.method, path: incoming.url, headers }, response => {
       outgoing.writeHead(response.statusCode, response.headers); response.pipe(outgoing);
     });

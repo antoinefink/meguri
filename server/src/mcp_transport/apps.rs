@@ -19,10 +19,15 @@ pub(super) fn tool_result(name: &str, value: Value, error: bool) -> Value {
 /// Measure the exact envelope, including escaping, RPC ID and revision metadata.
 #[cfg(meguri_native_server)]
 pub(super) fn encode_envelope(mut envelope: Value, maximum: usize) -> Result<Vec<u8>, Value> {
+    encode_with_media(&mut envelope, "/result/_meta", "previewMedia", maximum).ok_or_else(|| envelope["id"].clone())
+}
+/// `holder` is the JSON pointer of the object whose `member` holds the media.
+#[cfg(meguri_native_server)]
+pub(super) fn encode_with_media(root: &mut Value, holder: &str, member: &str, maximum: usize) -> Option<Vec<u8>> {
     loop {
-        if let Ok(bytes) = super::json::encode(&envelope, maximum) { return Ok(bytes); }
-        let Some(meta) = envelope["result"]["_meta"].as_object_mut() else { return Err(envelope["id"].clone()); };
-        let Some(media) = meta.get_mut("previewMedia").and_then(Value::as_object_mut) else { return Err(envelope["id"].clone()); };
+        if let Ok(bytes) = super::json::encode(root, maximum) { return Some(bytes); }
+        let meta = root.pointer_mut(holder)?.as_object_mut()?;
+        let media = meta.get_mut(member)?.as_object_mut()?;
         let largest = media.iter().max_by_key(|(key,value)| {
             // Tuple encoding includes escaped keys and values with a fixed
             // overhead, so it ranks entries by their actual envelope cost.
@@ -30,7 +35,7 @@ pub(super) fn encode_envelope(mut envelope: Value, maximum: usize) -> Result<Vec
             (size,*key)
         }).map(|(key,_)|key.clone());
         if let Some(key) = largest { media.remove(&key); }
-        if media.is_empty() { meta.remove("previewMedia"); }
+        if media.is_empty() { meta.remove(member); }
     }
 }
 fn resource() -> Value {

@@ -256,6 +256,7 @@ pub(super) fn restore_started(root: &DataRoot, account: &str, point: &str, confi
         || !completed(&state(&tx,account,false)?,&job)? || generation(root,account)? != job.to { return Err(conflict()); }
     // Also covers resuming metadata published by an older recovery version.
     crate::accounts::revoke(&tx,account)?;
+    crate::accounts::oauth::keys::end_keys(&tx,account)?;
     tx.execute("DELETE FROM mcp_safety_recovery WHERE singleton=1",[])?;
     tx.execute("UPDATE service_state SET admission_open=1 WHERE singleton=1",[])?;
     crate::accounts::phase("mcp_safety_before_reopen_commit")?;
@@ -341,6 +342,7 @@ fn publish_media(root: &DataRoot, account: &str, payload: &Payload, job: &Intent
     tx.execute("INSERT INTO account_data_epochs VALUES(?1,?2) ON CONFLICT(account_id) DO UPDATE SET epoch=excluded.epoch",params![account,next(job.before.epoch)?])?;
     tx.execute("UPDATE accounts SET generation=?2 WHERE id=?1",params![account,next(job.before.credential)?])?;
     crate::accounts::revoke(&tx,account)?;
+    crate::accounts::oauth::keys::end_keys(&tx,account)?;
     // COMMIT can report an uncertain outcome. Preserve every installed blob
     // before entering it; authenticated reconciliation checks both outcomes.
     for guard in &mut installs { guard.retain(); }

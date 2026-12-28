@@ -17,6 +17,9 @@ pub struct AuthorizationRequest<'a> {
     pub tool_name: Option<&'a str>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyRefusal { Invalid, ReadOnly, Unavailable }
+
 /// Implement with the MCP bearer verifier, never browser/native credentials.
 /// Resolve/validate this request's grant, canonical resource, expiration and
 /// credential generation, and enforce the COMPLETE required scope set here.
@@ -27,6 +30,9 @@ pub struct AuthorizationRequest<'a> {
 pub trait Authorizer<A>: Send + Sync + 'static {
     fn authorize<'a>(&'a self, request: AuthorizationRequest<'a>)
         -> BoxFuture<'a, Result<A, Response>>;
+    /// The API's bearer: an API key only, never an OAuth access token.
+    fn authorize_key<'a>(&'a self, _headers: &'a HeaderMap, _required: Access)
+        -> BoxFuture<'a, Result<A, KeyRefusal>> { Box::pin(async { Err(KeyRefusal::Invalid) }) }
     /// What the tool-call log may say about a verified authority (M17).
     /// Calls without it are not logged.
     #[cfg(meguri_native_server)]
