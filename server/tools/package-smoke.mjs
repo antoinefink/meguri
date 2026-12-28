@@ -311,7 +311,9 @@ try {
       const response = await request(frame ? '/study/card-frame' : asset.path === '/index.html' ? '/login' : asset.path);
       assert.equal(response.status, 200); assert.equal(response.bytes.length, asset.bytes);
       assert.equal(createHash('sha256').update(response.bytes).digest('hex'), asset.sha256);
-      assert.equal(response.headers['cache-control'], 'no-store');
+      // Only the public math library, named by its own digest, may be kept.
+      assert.equal(response.headers['cache-control'], /^\/assets\/card-math-[a-f0-9]{64}\.json$/.test(asset.path)
+        ? 'public, max-age=31536000, immutable' : 'no-store');
       assert.equal(response.headers['referrer-policy'], 'no-referrer');
       assert.equal(response.headers['x-content-type-options'], 'nosniff');
       assert.equal(response.headers['x-frame-options'], frame ? undefined : 'DENY');
