@@ -296,7 +296,7 @@
       },
       "upstream-records.json": {
         "bytes": 7382,
-        "sha256": "436389af40cd14e1132c9f4325c3f0a2c3436236d3996c86260d5cebd096823b"
+        "sha256": "a568e071b00909cd6bed23dc0eec41e235809873aa52fe76d1075330a42b204e"
       },
       "vite.config.ts": {
         "bytes": 1520,

@@ -17,7 +17,7 @@
       "path": "apps/v4/registry/new-york-v4/blocks/login-01/page.tsx",
       "adapted_into": "src/forms.tsx",
       "adaptation": "Centered card, header/content and FieldGroup composition retained; username/password, passkey and capability forms replace email, social login and signup. Optional compact login copy supplies verified connecting-client context only for consent.",
-      "adapted_sha256": "5f6882bcc9f9c2e199e89a0c416fe8c8a1d2899ac347a461521986746af000df"
+      "adapted_sha256": "949ae50d5aa8b147932f626c0e9b53216ee9c59ce9951a96b1fddf54e52c979f"
     },
     {
       "url": "https://raw.githubusercontent.com/shadcn-ui/ui/e62c9435fff729a175f38983dee73b2cb4f6a069/apps/v4/registry/new-york-v4/blocks/login-01/components/login-form.tsx",
@@ -25,7 +25,7 @@
       "path": "apps/v4/registry/new-york-v4/blocks/login-01/components/login-form.tsx",
       "adapted_into": "src/forms.tsx",
       "adaptation": "Centered card, header/content and FieldGroup composition retained; username/password, passkey and capability forms replace email, social login and signup. Optional compact login copy supplies verified connecting-client context only for consent.",
-      "adapted_sha256": "5f6882bcc9f9c2e199e89a0c416fe8c8a1d2899ac347a461521986746af000df"
+      "adapted_sha256": "949ae50d5aa8b147932f626c0e9b53216ee9c59ce9951a96b1fddf54e52c979f"
     },
     {
       "url": "https://raw.githubusercontent.com/shadcn-ui/ui/e62c9435fff729a175f38983dee73b2cb4f6a069/apps/v4/registry/new-york-v4/blocks/sidebar-01/page.tsx",
