@@ -533,6 +533,47 @@ test("activity shades heavy study days relative to each other", async ({ page, b
   }
   expect(colors.size).toBe(4); await capture(page, info, "activity-levels");
 });
+for (const [width, height] of [[1280, 900], [1280, 420], [320, 700]] as const) test(`a day's details open beside it inside a ${width} by ${height} window`, async ({ page, baseURL }, info) => {
+  await page.setViewportSize({ width, height }); await fixture(page, baseURL!); await page.goto("/");
+  const grid = page.getByRole("grid"), days = grid.getByRole("gridcell"), details = page.locator(".st-callout");
+  await expect(grid).toBeVisible();
+  const size = () => page.evaluate(() => [document.documentElement.scrollHeight, document.documentElement.scrollWidth]), before = await size();
+  // The grid's last rows end at the window's end, where nothing fits below.
+  await grid.evaluate(element => element.scrollIntoView({ block: "end" }));
+  const sides = new Set<string>();
+  for (const index of [0, 3, 6, 87, 90, 168, 174]) {
+    await days.nth(index).hover(); await expect(details).toBeVisible();
+    const day = (await days.nth(index).boundingBox())!, box = (await details.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y).toBeGreaterThanOrEqual(0); expect(box.y + box.height).toBeLessThanOrEqual(height);
+    const under = Math.abs(box.y - day.y - day.height - 8) < 1, over = Math.abs(day.y - box.y - box.height - 8) < 1;
+    expect(under || over).toBe(true); sides.add(under ? "under" : "over");
+    expect(box.x).toBeLessThanOrEqual(day.x + day.width); expect(box.x + box.width).toBeGreaterThanOrEqual(day.x);
+    expect(await size()).toEqual(before);
+  }
+  await capture(page, info, `activity-details-${width}-${height}`);
+  // The grid may end above the window's end where the page is short.
+  if (height === 420) expect(sides.has("over")).toBe(true);
+  await page.mouse.move(1, 1); await expect(details).toHaveCount(0);
+});
+test("the details stay open between days and follow the page as it scrolls", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 500 }); await fixture(page, baseURL!); await page.goto("/");
+  const grid = page.getByRole("grid"), days = grid.getByRole("gridcell"), details = page.locator(".st-callout"); await expect(grid).toBeVisible();
+  const first = (await days.nth(0).boundingBox())!, second = (await days.nth(1).boundingBox())!;
+  await days.nth(0).hover(); await expect(details).toBeVisible();
+  await page.mouse.move(first.x + first.width / 2, (first.y + first.height + second.y) / 2); await expect(details).toBeVisible();
+  await page.mouse.move(1, 1); await expect(details).toHaveCount(0);
+  await grid.focus(); await page.keyboard.press("ArrowLeft"); await expect(details).toBeVisible();
+  const day = page.locator('[role="gridcell"][aria-selected="true"]');
+  const distance = async () => { const cell = (await day.boundingBox())!, box = (await details.boundingBox())!; return Math.min(Math.abs(box.y - cell.y - cell.height - 8), Math.abs(cell.y - box.y - box.height - 8)); };
+  expect(await distance()).toBeLessThan(1);
+  const top = async () => (await day.boundingBox())!.y, start = await top();
+  await page.evaluate(() => { document.body.style.paddingBottom = "1500px"; window.scrollBy(0, 40); });
+  await expect.poll(top).toBeCloseTo(start - 40, 0); await expect.poll(distance).toBeLessThan(1);
+  // A day that scrolled away takes its details along, and brings them back.
+  await page.evaluate(() => window.scrollBy(0, 1000)); await expect(details).toBeHidden();
+  await page.evaluate(() => window.scrollBy(0, -1000)); await expect(details).toBeVisible(); expect(await distance()).toBeLessThan(1);
+});
 for (const width of [1280, 390, 320]) {
   test(`study, deck, activity and settings at ${width}px`, async ({ page, baseURL }, info) => {
     await page.setViewportSize({ width, height: 900 }); await fixture(page, baseURL!); await page.goto("/");
