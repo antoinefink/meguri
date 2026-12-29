@@ -8,6 +8,7 @@ async fn main() {
         let field = match error.field {
             Some("log_level") => " field=log_level",
             Some("mcp_clients") => " field=mcp_clients",
+            Some("client_ip_header") => " field=client_ip_header",
             _ => "",
         };
         let _ = writeln!(std::io::stderr().lock(), "meguri-sync-server: {}{field}", error.code);
@@ -82,6 +83,12 @@ async fn run() -> Result<()> {
                         .parse()
                         .map_err(|_| Error::field("trusted_peer"))?,
                 );
+                rest += 2;
+            }
+            "--client-ip-header" if command == "serve" => {
+                config.client_ip_header = meguri_sync_server::config::ClientIpHeader::parse(
+                    args.get(rest + 1).ok_or(Error::new("invalid_request"))?,
+                )?;
                 rest += 2;
             }
             "--temp-bytes" if command == "serve" => {

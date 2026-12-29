@@ -14,8 +14,17 @@ sees the proxy connection; Docker may translate a host proxy's peer address.
 Do not trust a subnet or user-supplied forwarded headers. Keep backend port 8080
 private. TLS/proxy installation is outside this workflow. Secure cookies and
 exact origin/peer checks remain enabled.
-The TLS proxy should buffer request bodies for small and unauthenticated routes
-(for nginx, keep the default `proxy_request_buffering on`).
+A buffering proxy is optional. The server applies its own size limits and
+deadlines: 10 seconds for small requests and 60 seconds without progress for
+transfers.
+
+Behind a Cloudflare tunnel, no extra proxy is needed. Point the tunnel at the
+loopback port. Trust the exact address the backend sees. For a tunnel on the
+Docker host, this is usually the bridge gateway. Add
+`--client-ip-header cf-connecting-ip` to the `serve` command. Never select this
+header when the trusted peer is not Cloudflare's connector: other proxies pass
+on a client-supplied `CF-Connecting-IP`. `tools/mg sync-server-local` does not
+set this option. The default remains `x-forwarded-for`.
 
 ```sh
 # Build the pinned server/Dockerfile from an MG-generated narrow context.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 mod support;
-use meguri_sync_server::{Config, crypto};
+use meguri_sync_server::{Config, config::ClientIpHeader, crypto};
 use serde_json::{Value, json};
 use support::*;
 
@@ -458,4 +458,150 @@ async fn peer_trust_uses_socket_identity_and_never_changes_url() {
         meguri_sync_server::httpapi::effective_peer(&headers, socket, &service).0,
         IP
     );
+}
+
+#[test]
+fn client_ip_header_values_are_exact() {
+    assert_eq!(ClientIpHeader::default(), ClientIpHeader::XForwardedFor);
+    for (name, header) in [
+        ("x-forwarded-for", ClientIpHeader::XForwardedFor),
+        ("cf-connecting-ip", ClientIpHeader::CfConnectingIp),
+    ] {
+        assert_eq!(ClientIpHeader::parse(name).unwrap(), header);
+        assert_eq!(header.name(), name);
+    }
+    for name in ["", "CF-Connecting-IP", " cf-connecting-ip", "cf-connecting-ip ", "forwarded"] {
+        let error = ClientIpHeader::parse(name).unwrap_err();
+        assert_eq!(error.code, "validation_failed");
+        assert_eq!(error.field, Some("client_ip_header"));
+    }
+}
+
+#[tokio::test]
+async fn peer_trust_reads_only_the_configured_client_ip_header() {
+    use meguri_sync_server::httpapi::effective_peer;
+    let h = Harness::new().await;
+    let temp = h.stop().await;
+    let mut config = Config::new(ORIGIN, "127.0.0.1:0".parse().unwrap()).unwrap();
+    config.trusted_peers.insert(IP);
+    let h = Harness::reopen_with_config(temp, config.clone()).await;
+    let socket = "127.0.0.1:1234".parse().unwrap();
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("cf-connecting-ip", "192.0.2.2".parse().unwrap());
+    assert_eq!(effective_peer(&headers, socket, &h.service).0, IP);
+    headers.insert("x-forwarded-for", "192.0.2.3".parse().unwrap());
+    assert_eq!(effective_peer(&headers, socket, &h.service).0, "192.0.2.3".parse::<std::net::IpAddr>().unwrap());
+
+    let temp = h.stop().await;
+    config.client_ip_header = ClientIpHeader::CfConnectingIp;
+    let h = Harness::reopen_with_config(temp, config).await;
+    for address in ["192.0.2.2", "2001:db8::2"] {
+        headers.insert("cf-connecting-ip", address.parse().unwrap());
+        for forwarded in ["192.0.2.3", "192.0.2.3, 192.0.2.4"] {
+            headers.insert("x-forwarded-for", forwarded.parse().unwrap());
+            assert_eq!(effective_peer(&headers, socket, &h.service).0, address.parse::<std::net::IpAddr>().unwrap());
+        }
+        let untrusted = "192.0.2.9:1234".parse().unwrap();
+        assert_eq!(effective_peer(&headers, untrusted, &h.service), (untrusted.ip(), false));
+    }
+    // Without one usable value the socket address applies, whatever the other header says.
+    headers.insert("x-forwarded-for", "192.0.2.3".parse().unwrap());
+    headers.remove("cf-connecting-ip");
+    assert_eq!(effective_peer(&headers, socket, &h.service).0, IP);
+    for value in ["", "malformed", "192.0.2.2, 192.0.2.4"] {
+        headers.insert("cf-connecting-ip", value.parse().unwrap());
+        assert_eq!(effective_peer(&headers, socket, &h.service).0, IP);
+    }
+    headers.insert("cf-connecting-ip", "192.0.2.2".parse().unwrap());
+    headers.append("cf-connecting-ip", "192.0.2.2".parse().unwrap());
+    assert_eq!(effective_peer(&headers, socket, &h.service).0, IP);
+    assert_eq!(h.service.config.server_url(), format!("{ORIGIN}/"));
+    h.stop().await;
+}
+
+struct ClientIpProcess {
+    child: Option<Child>,
+    reader: Option<std::thread::JoinHandle<()>>,
+    stderr: std::path::PathBuf,
+}
+impl Drop for ClientIpProcess {
+    fn drop(&mut self) {
+        drop(self.child.take());
+        if let Some(reader) = self.reader.take() { let _ = reader.join(); }
+    }
+}
+impl ClientIpProcess {
+    async fn start(temp: &tempfile::TempDir, value: Option<&str>) -> (Self, String) {
+        use std::{io::{BufRead, Read}, os::unix::fs::OpenOptionsExt, process::{Command, Stdio}};
+        let stderr = temp.path().join("client-ip-stderr");
+        let output = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&stderr).unwrap();
+        let mut command = Command::new(binary());
+        command.args(["serve", temp.path().join("owner").to_str().unwrap(), ORIGIN, "127.0.0.1:0",
+            "--trusted-peer", "127.0.0.1", "--client-ip-header"])
+            .env_remove("MEGURI_SYNC_LOG_LEVEL").env_remove("MEGURI_SYNC_MCP_CLIENTS")
+            .env_remove("MEGURI_TEST_KILL_PHASE").env_remove("MEGURI_TEST_SIGNAL_FILE")
+            .stdout(Stdio::piped()).stderr(Stdio::from(output));
+        if let Some(value) = value { command.arg(value); }
+        let mut process = Self { child: Some(Child(command.spawn().unwrap())), reader: None, stderr };
+        let stdout = process.child.as_mut().unwrap().0.stdout.take().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        process.reader = Some(std::thread::spawn(move || {
+            let mut line = String::new();
+            let result = std::io::BufReader::new(stdout.take(128)).read_line(&mut line).map(|_| line);
+            let _ = tx.send(result);
+        }));
+        let line = within(rx).await.unwrap().unwrap();
+        process.reader.take().unwrap().join().unwrap();
+        (process, line)
+    }
+    fn stop(mut self) -> String {
+        drop(self.child.take());
+        assert!(self.stderr.metadata().unwrap().len() <= 16 * 1024);
+        std::fs::read_to_string(&self.stderr).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn client_ip_header_binary_option_separates_attempt_budgets_and_rejects_bad_values() {
+    let h = Harness::new().await;
+    let temp = h.stop().await;
+    let (process, line) = ClientIpProcess::start(&temp, Some("cf-connecting-ip")).await;
+    let base = format!("http://{}", line.trim().strip_prefix("listening ").unwrap());
+    let client = reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(15)).build().unwrap();
+    for n in 0..22 {
+        let address = if n == 21 { "192.0.2.2" } else { "192.0.2.1" };
+        let response = client.post(format!("{base}/api/login"))
+            .header("origin", ORIGIN)
+            .header("cf-connecting-ip", address)
+            .header("x-forwarded-for", "192.0.2.99")
+            .json(&json!({"username":format!("guess{n}"),"password":"a"}))
+            .send().await.unwrap();
+        if n == 20 {
+            assert!(response.headers().contains_key("retry-after"));
+            error(response, 429, "rate_limited").await;
+        } else {
+            error(response, 401, "authentication_failed").await;
+        }
+    }
+    assert!(process.stop().is_empty());
+
+    for (value, message) in [
+        (Some("unknown"), "meguri-sync-server: validation_failed field=client_ip_header\n"),
+        (None, "meguri-sync-server: invalid_request\n"),
+    ] {
+        let h = Harness::new().await;
+        let temp = h.stop().await;
+        let (mut process, line) = ClientIpProcess::start(&temp, value).await;
+        assert!(line.is_empty());
+        let status = within(async {
+            loop {
+                if let Some(status) = process.child.as_mut().unwrap().0.try_wait().unwrap() {
+                    break status;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        }).await;
+        assert!(!status.success());
+        assert_eq!(process.stop(), message);
+    }
 }
