@@ -1,11 +1,30 @@
 // SPDX-License-Identifier: MIT
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { DayActivity } from "./study-types";
 import { activityLevels } from "./study-levels";
 import { total } from "./study-ui";
 export function StudyActivity({ days, serverNow }: { days: DayActivity[]; serverNow: number }) {
   const [selected, select] = useState<number | null>(null);
+  const callout = useRef<HTMLDivElement>(null);
+  // Fixed to the window, so it never adds to the page's height: under the day,
+  // or over it when the window ends too soon, and always inside the window.
+  useLayoutEffect(() => {
+    function place() {
+      const box = callout.current, cell = document.getElementById(`st-day-${selected}`); if (!box || !cell) return;
+      const day = cell.getBoundingClientRect(), gap = 8, { clientWidth, clientHeight } = document.documentElement;
+      const inside = (value: number, size: number, room: number) => Math.max(gap, Math.min(value, room - size - gap));
+      const under = day.bottom + gap, over = day.top - gap - box.offsetHeight;
+      const top = under + box.offsetHeight + gap <= clientHeight || over < gap ? under : over;
+      box.style.left = `${inside(day.left + day.width / 2 - box.offsetWidth / 2, box.offsetWidth, clientWidth)}px`;
+      box.style.top = `${inside(top, box.offsetHeight, clientHeight)}px`;
+      // A tapped or focused day can scroll away; its details go with it.
+      box.style.visibility = day.bottom <= 0 || day.top >= clientHeight ? "hidden" : "visible";
+    }
+    place();
+    window.addEventListener("scroll", place, true); window.addEventListener("resize", place);
+    return () => { window.removeEventListener("scroll", place, true); window.removeEventListener("resize", place); };
+  }, [selected, days, serverNow]);
   const cells = useMemo(() => {
     const today = new Date(serverNow), weekday = (today.getDay() + 6) % 7;
     return Array.from({ length: 182 }, (_, index) => {
@@ -24,13 +43,13 @@ export function StudyActivity({ days, serverNow }: { days: DayActivity[]; server
     if (step[event.key] !== undefined) { select(Math.max(cells[0]!.day, Math.min(0, (selected ?? 0) + step[event.key]!))); event.preventDefault(); }
   }
   return <section className="st-card st-activity st-stack" aria-label="Activity"><h2>Activity</h2>
-    <div className="st-heat" role="grid" aria-label="Reviews in the last 26 weeks. Use arrow keys for daily details." tabIndex={0} onKeyDown={key} onBlur={() => select(null)} aria-activedescendant={chosen ? `st-day-${chosen.day}` : undefined}>
+    <div className="st-heat" role="grid" aria-label="Reviews in the last 26 weeks. Use arrow keys for daily details." tabIndex={0} onKeyDown={key} onMouseLeave={() => select(null)} onBlur={() => select(null)} aria-activedescendant={chosen ? `st-day-${chosen.day}` : undefined}>
       {cells.map(({ day, counts }) => { const n = total(counts), level = levelOf(n);
-        return day > 0 ? <span key={day} className="future" aria-hidden="true" /> : <span role="gridcell" id={`st-day-${day}`} key={day} aria-label={`${date(day)}, ${n} ${n === 1 ? "review" : "reviews"}`} aria-selected={selected === day} className={`l${level} ${day === 0 ? "now" : ""}`}
-          onMouseEnter={() => select(day)} onMouseLeave={() => select(null)} onPointerDown={event => { if (event.pointerType !== "mouse") select(selected === day ? null : day); }} />;
+        return day > 0 ? <span key={day} className="future" aria-hidden="true" onMouseEnter={() => select(null)} /> : <span role="gridcell" id={`st-day-${day}`} key={day} aria-label={`${date(day)}, ${n} ${n === 1 ? "review" : "reviews"}`} aria-selected={selected === day} className={`l${level} ${day === 0 ? "now" : ""}`}
+          onMouseEnter={() => select(day)} onPointerDown={event => { if (event.pointerType !== "mouse") select(selected === day ? null : day); }} />;
       })}
     </div><p className="muted st-small">{reviews} {reviews === 1 ? "review" : "reviews"} in the last 26 weeks</p>
-    {chosen && <div className="st-callout" role="status"><strong>{selected === 0 ? "Today so far" : date(selected!)}</strong><p>{count ? `${count} ${count === 1 ? "review" : "reviews"}` : "No reviews"}</p>
+    {chosen && <div ref={callout} className="st-callout" role="status"><strong>{selected === 0 ? "Today so far" : date(selected!)}</strong><p>{count ? `${count} ${count === 1 ? "review" : "reviews"}` : "No reviews"}</p>
       {count > 0 && <div className="st-split3">{(["new", "learning", "review"] as const).map(kind => <i key={kind} className={`b-${kind}`} style={{ flex: chosen.counts[kind] }} />)}</div>}
       {(["new", "learning", "review"] as const).map(kind => <p key={kind}>{kind === "new" ? "New" : kind === "learning" ? "Learning" : "Review"}<span>{chosen.counts[kind]}</span></p>)}
     </div>}
