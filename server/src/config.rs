@@ -27,11 +27,36 @@ impl LogLevel {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ClientIpHeader {
+    #[default]
+    XForwardedFor,
+    CfConnectingIp,
+}
+impl ClientIpHeader {
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "x-forwarded-for" => Ok(Self::XForwardedFor),
+            "cf-connecting-ip" => Ok(Self::CfConnectingIp),
+            _ => Err(Error::field("client_ip_header")),
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::XForwardedFor => "x-forwarded-for",
+            Self::CfConnectingIp => "cf-connecting-ip",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Config {
     origin: String,
     pub listen: SocketAddr,
     pub trusted_peers: HashSet<IpAddr>,
+    // Cloudflare sets one CF-Connecting-IP on every request, but only appends
+    // to X-Forwarded-For when the client sent it.
+    pub client_ip_header: ClientIpHeader,
     pub temp_bytes: NonZeroU64,
     pub native_compressed_bytes: NonZeroU64,
     pub native_decompressed_bytes: NonZeroU64,
@@ -59,6 +84,7 @@ impl Config {
             origin: serialized,
             listen,
             trusted_peers: HashSet::new(),
+            client_ip_header: ClientIpHeader::default(),
             temp_bytes: NonZeroU64::new(2 * 1024 * 1024 * 1024).unwrap(),
             native_compressed_bytes: NonZeroU64::new(104_857_600).unwrap(),
             native_decompressed_bytes: NonZeroU64::new(314_572_800).unwrap(),

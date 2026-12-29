@@ -153,7 +153,7 @@ pub fn effective_peer(
             headers.get(name)?.to_str().ok()
         }
     };
-    let ip = one("x-forwarded-for")
+    let ip = one(service.config.client_ip_header.name())
         .and_then(|v| v.parse().ok())
         .unwrap_or(socket.ip());
     let https = one("x-forwarded-proto") == Some("https");
