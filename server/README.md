@@ -508,8 +508,9 @@ export MEGURI_SYNC_MCP_CLIENTS='{"reviewed":true,"clients":[
    "redirect":"https://reader.example.test/oauth/callback","name":"Example Reader"}]}'
 ```
 
-The application opens `/oauth/authorize` in the user's browser with S256 PKCE, `scope`
-and `resource` set to this server's origin followed by `/mcp`, and exchanges the code at
+The application opens `/oauth/authorize` in the user's browser with S256 PKCE. `scope` is
+`collection:read` for Read or `collection:read collection:write` for Read + Write, and
+`resource` is this server's origin followed by `/mcp`. It exchanges the code at
 `/oauth/token` with the same `resource`. It has no client secret. Access tokens last 15
 minutes. Each refresh returns a new refresh token and ends the old one; presenting an old
 one again ends the connection. A connection ends after 30 days without a refresh, so an

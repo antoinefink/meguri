@@ -50,6 +50,9 @@ fixes. It found no bypass, escalation or data loss.
 `server/compose.yaml` is pinned in `server/web/scripts/audit-assessment.json`. The new
 variable touches no web build input, so only that size and digest were refreshed.
 
+The AI reviewer found two small points, both fixed: the README now gives `scope` and
+`resource` separately, and the variable's name is in the interface vocabulary.
+
 ## Verification
 
 - 442 focused server tests and the server lint passed on the final code, on the tool
