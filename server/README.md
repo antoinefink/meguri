@@ -513,9 +513,10 @@ serves itself, a [Client ID Metadata Document](https://www.ietf.org/archive/id/d
   `application/…+json`, uncompressed, without a redirect, within 5 seconds and at most
   5,120 bytes. Its host must have only public addresses: an application that your DNS
   resolves to a private address from this server cannot connect this way.
-- `client_name` must not resemble the name of Claude, ChatGPT, Meguri or a client that you
-  configured. It is up to 64 characters of plain words, with spaces and the marks
-  `- _ & + ' ( )`. Any other name is replaced with the hostname.
+- `client_name` must not resemble the name of Claude, ChatGPT or a client that you
+  configured. It is up to 64 characters of words in Latin, Chinese, Japanese or Korean
+  characters, with spaces and the marks `- _ & + ' ’ ( ) · ・`, and mentions Meguri only
+  as in “Example Reader for Meguri”. Any other name is replaced with the hostname.
 
 The token requests come from the application's server: `/oauth/token` refuses requests
 from another website's pages.
@@ -532,7 +533,7 @@ application in use stays connected.
 The server reads the file when a connection starts, at most 20 times in five minutes per
 client address, and does not cache it. The connection keeps the callback and name of that
 moment; exchanging and refreshing tokens never read it again. The consent page shows the
-application's hostname first and says that Meguri has not reviewed it. Users see and
+application's hostname most prominently and says that Meguri has not reviewed it. Users see and
 revoke these connections on the Connection page.
 
 Set `MEGURI_SYNC_MCP_UNKNOWN_CLIENTS=off` for the `serve` command to allow only the

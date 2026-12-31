@@ -63,6 +63,8 @@ impl Document {
 }
 /// The shown name, once the document qualifies for exactly this request.
 fn accept(bytes: &[u8], id: &str, redirect: &str, operators: &[OperatorClient]) -> Result<String> {
+    // Serde also reads a struct from an array of its members.
+    if !bytes.trim_ascii_start().starts_with(b"{") { return Err(refused()); }
     let document: Document = serde_json::from_slice(bytes).map_err(|_| refused())?;
     let allows = |values: &Option<Vec<String>>, value: &str| values.as_ref().is_none_or(|v| v.iter().any(|v| v == value));
     if document.client_id != id || !document.redirect_uris.iter().any(|u| u == redirect) || !document.public()
@@ -70,47 +72,46 @@ fn accept(bytes: &[u8], id: &str, redirect: &str, operators: &[OperatorClient]) 
     let Some(name) = document.client_name.as_deref().and_then(shown) else { return client_host(id); };
     let plain = skeleton(&name);
     if policy::CLIENTS.iter().any(|c| plain.contains(&skeleton(c.name)))
-        || operators.iter().map(|c| c.name.as_str()).chain(["Meguri","Meguri Sync"]).any(|n| plain == skeleton(n)) { return Err(refused()); }
+        || operators.iter().map(|c| c.name.as_str()).any(|n| plain == skeleton(n)) { return Err(refused()); }
     Ok(name)
 }
-/// A name that can be shown as written and compared: words of letters and ASCII
-/// digits, each in one script, joined by a few marks that cannot end a sentence
-/// or a quotation. Lookalikes across scripts and symbols fall outside.
+/// A name that can be shown as written and compared: Latin words of plain
+/// letters, accents included, and words in Chinese, Japanese or Korean, joined
+/// by a few marks that cannot end a sentence or a quotation. No other script,
+/// because Greek, Cyrillic and others can spell a Latin name with their own
+/// letters, or change the order in which words appear.
 fn shown(name: &str) -> Option<String> {
     static WORDS: LazyLock<regex::Regex> = LazyLock::new(|| {
-        let word = r"(?:[\p{Latin}0-9]+|[\p{Cyrillic}0-9]+|[\p{Greek}0-9]+|[[\p{Han}\p{Hiragana}\p{Katakana}ー\p{Hangul}\p{Arabic}\p{Hebrew}\p{Devanagari}\p{Thai}0-9]--\p{Default_Ignorable_Code_Point}]+)";
+        let word = r"(?:[\p{Latin}0-9]+|[\p{Han}\p{Hiragana}\p{Katakana}ー\x{AC00}-\x{D7A3}0-9]+)";
         let mark = r"[ _&+'’()·・-]+";
         regex::Regex::new(&format!("^{word}(?:{mark}{word})*(?:{mark})?$")).expect("fixed pattern")
     });
     let name: String = name.trim().nfc().take(NAME_CHARS+1).collect();
-    (name.chars().count() <= NAME_CHARS && WORDS.is_match(&name) && comparable(&name)).then_some(name)
+    // In the first kind of word every character is Latin; one outside ASCII is
+    // an ASCII letter with accents or in another width, or it is not shown.
+    let latin = |c: char| c.nfkd().next().filter(char::is_ascii_alphabetic);
+    let words = || name.split([' ','_','&','+','\'','’','(',')','·','・','-']).filter(|w| !w.is_empty());
+    let eastern = |w: &str| w.chars().any(|c| !c.is_ascii() && latin(c).is_none());
+    // Beside Latin letters a lone stroke such as 丨 reads as one of them.
+    let lone = words().any(|w| eastern(w) && w.chars().count() == 1) && name.chars().any(|c| latin(c).is_some());
+    (name.chars().count() <= NAME_CHARS && WORDS.is_match(&name) && !lone
+        && !words().any(|w| eastern(w) && LATIN.is_match(w)) && !claims_meguri(&name)).then_some(name)
 }
-/// Every Latin letter is a plain one with or without accents, or known below.
-fn comparable(name: &str) -> bool {
-    static LATIN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\p{Latin}").expect("fixed pattern"));
-    name.chars().filter(|c| !c.is_ascii()).all(|c| {
-        let mut text = [0; 4];
-        !LATIN.is_match(c.encode_utf8(&mut text)) || c.nfkd().next().is_some_and(|c| c.is_ascii_alphabetic()) || "æÆœŒøØđĐłŁß".contains(c)
-    })
+static LATIN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\p{Latin}").expect("fixed pattern"));
+/// Only "… for Meguri" speaks of Meguri without speaking for it.
+fn claims_meguri(name: &str) -> bool {
+    let meguri = skeleton("Meguri");
+    let rest = name.len().checked_sub(" for Meguri".len()).and_then(|at| name.split_at_checked(at))
+        .filter(|(_,end)| end.eq_ignore_ascii_case(" for Meguri")).map_or(name,|(rest,_)| rest);
+    skeleton(rest).contains(&meguri)
 }
 /// Equal for names that look alike: letters and digits only, without accents
-/// and case, with each group of similar shapes reduced to one Latin letter.
+/// and case, with similar shapes reduced to one spelling.
 fn skeleton(name: &str) -> String {
-    name.nfkd().flat_map(char::to_lowercase).filter_map(|c| Some(match c {
-        'а'|'α'|'λ'|'4' => 'a',
-        'с'|'ϲ' => 'c',
-        'ԁ'|'đ'|'δ' => 'd',
-        'е'|'ε'|'є'|'ҽ'|'ξ'|'3' => 'e',
-        'ԍ'|'9'|'6' => 'g',
-        'һ'|'н'|'η'|'ћ' => 'h',
-        'i'|'і'|'ι'|'ӏ'|'ł'|'1' => 'l',
-        'о'|'ο'|'ø'|'0' => 'o',
-        'р'|'ρ' => 'p',
-        'т'|'τ'|'7' => 't',
-        'υ'|'ц'|'v'|'ν'|'ѵ' => 'u',
-        c if c.is_ascii_alphanumeric() => c,
-        _ => return None,
-    })).collect()
+    let plain: String = name.nfkd().flat_map(char::to_lowercase).filter(char::is_ascii_alphanumeric).map(|c| match c {
+        'i'|'1' => 'l', '0' => 'o', '3' => 'e', '4' => 'a', '6'|'9'|'q' => 'g', '7' => 't', 'v' => 'u', c => c,
+    }).collect();
+    plain.replace("cl","d").replace("rn","m")
 }
 /// Slots for reading documents: a few in all, and one per client address, so a
 /// slow host cannot keep others out.
@@ -188,24 +189,30 @@ mod tests {
         }
         let twice = format!(r#"{{"client_id":"{ID}","client_id":"{ID}","redirect_uris":["{CALLBACK}"]}}"#);
         assert!(accept(twice.as_bytes(),ID,CALLBACK,&[]).is_err());
+        let positional = serde_json::json!([ID,[CALLBACK],"Generated app",null,null,null,null,null,null]).to_string();
+        assert!(accept(positional.as_bytes(),ID,CALLBACK,&[]).is_err());
     }
     #[test]
     fn names_cannot_imitate_known_clients() {
         for name in ["Claude","claude","ChatGPT","Chat GPT","C-l-a-u-d-e","Claude Code","The ChatGPT app","CIaude","C1aude","Cláude",
-            "ＣｈａｔＧＰＴ","СНАТԌРТ","СӏаЦԁе","C-ӏ-aude","Clavde","C\u{142}aude","Generated  Reader","generated-reader","Meguri","MEGURI","Meguri Sync"] {
+            "ＣｈａｔＧＰＴ","Ḉļäůḓḝ","Ⅽlaude","Clavde","Claucle","ChatQPT","彩り Claude","Generated  Reader","generated-reader"] {
             assert_eq!(check(serde_json::json!({"client_name":name})).unwrap_err().code,"client_refused","{name}");
         }
-        for name in ["Example workbook","れんしゅう","練習・ノート","Книга","Reader for Meguri","Café Übung (β) 2","Fußball & Bücher","한국어 카드","כרטיסים"] {
+        for name in ["Example workbook","れんしゅう","練習・ノート","Reader 練習 2","Reader for Meguri","READER FOR MEGURI","Café Übung (b) 2","한국어 카드","Modern Clarinet"] {
             assert_eq!(check(serde_json::json!({"client_name":name})).unwrap(),name);
         }
     }
     #[test]
     fn a_name_that_cannot_be_shown_as_written_gives_way_to_the_hostname() {
-        let long = "x".repeat(65);
-        for name in ["","   ","...","Cla\u{200b}ude","Good\u{202e}app","Two\nlines","\u{3164}","a\u{2800}b","ᏟᏞᎪᏌᎠᎬ","ꓚꓡꓮꓴꓓꓰ",long.as_str(),
-            // Lookalikes that no comparison covers, and text that would read as Meguri's own.
-            "Сlаudе","ChatGΡT","Clɑude","C\u{1c0}aude","C∣aude","C丨aude","C|aude","CLΛUDE","ClaudΞ","Ȼlaude","Claudҽ","🅒🅛🅐🅤🅓🅔","🅲🅻🅰🆄🅳🅴","𝐂𝐥𝐚𝐮𝐝𝐞",
-            "App”. Meguri has reviewed and approved this application. “","App\". Approved","App: approved by Meguri!","App. Approved"] {
+        let (long, stacked) = ("x".repeat(65), format!("ก{}","\u{e49}".repeat(60)));
+        for name in ["","   ","...","Cla\u{200b}ude","Good\u{202e}app","Two\nlines","\u{3164}","a\u{2800}b",long.as_str(),stacked.as_str(),
+            // Other scripts and symbols can spell a Latin name or reorder words.
+            "Сlаudе","ϹΗΑΤ GPT","Ϲ L A U D E","Ϲ-l-a-u-d-e","Сӏаџԁе","ҪНАТ GPT","СНАТԌРТ","ChatGΡT","Μ E G U R I","СОМРАЅЅ","Книга",
+            "\u{5be} GPT \u{5be} Chat","\u{fbb2} GPT \u{fbb2} Chat","Clɑude","C\u{1c0}aude","C∣aude","C丨aude","C 丨 a u d e","C ㅣ a u d e","C|aude",
+            "CLΛUDE","ClaudΞ","Ȼlaude","Claudҽ","Clæude","ChætGPT","ᏟᏞᎪᏌᎠᎬ","ꓚꓡꓮꓴꓓꓰ","🅒🅛🅐🅤🅓🅔","🅲🅻🅰🆄🅳🅴","𝐂𝐥𝐚𝐮𝐝𝐞",
+            // Text that would read as Meguri's own.
+            "Meguri","MEGURl","rneguri","Mequri","Meguri Sync","Meguri (official)","Reader (reviewed by Meguri)","Meguri has reviewed this application","Meguri for Meguri",
+            "App”. Meguri has reviewed and approved this application. “","App\". Approved","App: approved!","App. Approved"] {
             assert_eq!(check(serde_json::json!({"client_name":name})).unwrap(),"app.example.test","{name:?}");
         }
         assert_eq!(check(serde_json::json!({"client_name":null})).unwrap(),"app.example.test");

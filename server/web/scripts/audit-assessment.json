@@ -311,8 +311,8 @@
         "sha256": "6656286d2b8ad76c90128c6ed28a151158c1982f0969c5a69382c1f0118ce27d"
       },
       "src/style.css": {
-        "bytes": 27135,
-        "sha256": "833b76dd37ed7132c20987704659a4364b2c1f82d927bfb9eff4cf56d33dc6f7"
+        "bytes": 27110,
+        "sha256": "dc7dc70743a3556ace7b24d0eed5d2bb55354a1a42b7f665943882886b8dd47f"
       },
       "src/ui.tsx": {
         "bytes": 4952,

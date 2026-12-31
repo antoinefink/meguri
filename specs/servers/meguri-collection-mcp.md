@@ -398,7 +398,15 @@ Antoine, 2026-12-31. Any application can connect to the native server without op
 - The client is public. `token_endpoint_auth_methods_supported` contains `none`. Without that member, `token_endpoint_auth_method` is `none`. With neither, the draft defines `none`. When both are present, the second is one of the first. Refuse any method based on a shared secret, `client_secret` and `client_secret_expires_at`.
 - If present, `grant_types` contains `authorization_code` and `response_types` contains `code`.
 
-**Name.** `client_name` is what the application says about itself. Refuse the request when the name imitates a built-in or operator client. Compare after compatibility decomposition and case folding, without anything but letters and digits, and with lookalike letters and digits taken as equal. A name that contains that of a built-in client imitates it, and so does one equal to that of an operator client or to Meguri's own. Use the hostname as the name instead when the name is absent, longer than 64 characters, or cannot be compared reliably or shown as plain text. That is any name that is not made of words joined by spaces and the marks `- _ & + ' ’ ( ) · ・`, or that has a word mixing scripts, a symbol, an invisible character, or a letter whose lookalikes the server does not know. Quotation marks and sentence punctuation are outside too, so a name cannot continue Meguri's own text.
+**Name.** `client_name` is what the application says about itself. Show it only when a person can take it as written, and otherwise use the hostname as the name:
+
+- at most 64 characters, made of words joined by spaces and the marks `- _ & + ' ’ ( ) · ・`;
+- each word in Latin letters or in Chinese, Japanese or Korean characters, with ASCII digits. A Latin letter outside ASCII is an ASCII letter with accents or in another width. A Chinese, Japanese or Korean word beside Latin letters has at least two characters;
+- the name of Meguri only at the end, after “for”.
+
+Other scripts are left out because their letters can spell a Latin name or change the order of its words. Symbols, invisible characters, quotation marks and sentence punctuation are left out because they can imitate letters or continue Meguri's own text.
+
+Refuse the request when a name that could be shown imitates a built-in or operator client. Compare after compatibility decomposition and case folding, without anything but letters and digits, and with similar shapes taken as equal, such as `l`, `I` and `1`, or `cl` and `d`. A name that contains that of a built-in client imitates it, and so does one equal to that of an operator client.
 
 **Failures.** Never send the browser to the callback. Show a local page that says whether the document could not be read (503: the network failed, the address was refused, the time ran out, the host answered 429 or 5xx, or no fetch slot was free) or does not qualify (400: everything else), and 429 with `Retry-After` at the rate limit. Do not tell which address or check failed, and never repeat the request's values.
 

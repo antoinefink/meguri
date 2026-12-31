@@ -42,7 +42,12 @@ and no use of one client's grant by another. Fixed from its findings:
 - A name could continue Meguri's own sentence on the consent page with quotation marks and
   full stops. Names are now plain words, shown in a row of their own.
 - Built-in names could be imitated with letters and symbols that the comparison dropped.
-  Words that mix scripts, symbols and unknown Latin letters now give way to the hostname.
+  A second review, of the fixes, found more of them in Greek, Cyrillic, Hebrew and Arabic
+  letters. Names are now shown only in plain Latin letters or in Chinese, Japanese or
+  Korean; any other name gives way to the hostname, so no table of lookalikes across
+  scripts is needed.
+- A name could speak for Meguri. It may now mention it only as in "for Meguri".
+- A document written as a JSON array was accepted.
 - One address could hold all four reading slots with a slow host. Each address now has one.
 - A 5xx or 429 answer of the application is reported as temporary.
 - The hostname is now the largest text of the consent card, above its heading.
@@ -53,3 +58,13 @@ and no use of one client's grant by another. Fixed from its findings:
 Privacy: the reviewer read every changed file and classified them as public, except that
 the tests named a private application. They now use a synthetic one. The pinned hashes of
 the private-token scan are not refreshed here, because this machine has no token set.
+
+## Verification
+
+- Focused server tests for OAuth, client documents, attachments, limits, configuration and
+  cold start, and the server lint. The documents come from a loopback server; real DNS and
+  TLS are covered only by the unchanged code shared with attachments.
+- The browser suite: 364 tests on the changed pages. Afterwards only the letter spacing of
+  the hostname changed. This machine needs its proxy's certificate in the tool image for
+  the dependency audit.
+- Not run here: a connection from a real hosted application.

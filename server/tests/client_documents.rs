@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Applications that identify themselves (meguri-collection-mcp M19). Their
 //! documents come from a loopback server; no real host or DNS is contacted.
+#![cfg(feature = "test-hooks")]
 use crate::{api_keys, support::*};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use meguri_sync_server::{Config, crypto};
