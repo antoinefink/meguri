@@ -118,6 +118,13 @@ impl Call {
         if card.data.last_review_secs.is_none() {
             read!(rows.fsrs_last_review_time(card.id));
         }
+        // An answer also touches the siblings and every parent deck.
+        read!(rows.cards_of_note(card.note_id));
+        let mut name = deck.name.as_str();
+        while let Some((parent, _)) = name.rsplit_once('\u{1f}') {
+            read!(rows.deck_with_name(parent));
+            name = parent;
+        }
         Ok(Ok((card, home)))
     }
 
@@ -189,6 +196,7 @@ impl Call {
             if bytes.is_none_or(|bytes| bytes > NOTE_BYTES) {
                 return Ok(Err("unsupported_card"));
             }
+            read!(rows.note(card.note_id));
         }
         effects::answer(
             c,
@@ -223,7 +231,7 @@ impl Call {
     }
 
     /// Between the card's last review and now. A taken row ID moves the answer
-    /// by milliseconds, never behind every other row of the table.
+    /// to the next free millisecond, never behind every other row of the table.
     fn answered(&self, c: &Connection, card: &Card, requested: i64) -> Result<i64> {
         let newest: Option<i64> =
             c.query_row("SELECT max(id) FROM revlog WHERE cid=?1", [card.id.0], |r| {
@@ -234,7 +242,7 @@ impl Call {
             .max(newest.map(|id| id.saturating_add(1)))
             .unwrap_or(card.id.0);
         let wanted = requested.clamp(floor.min(self.now), self.now).max(1);
-        let mut taken = c.prepare("SELECT id FROM revlog WHERE id>=?1 AND id<?1+1000 ORDER BY id")?;
+        let mut taken = c.prepare("SELECT id FROM revlog WHERE id>=?1 ORDER BY id")?;
         let mut free = wanted;
         for id in taken.query_map([wanted], |r| r.get::<_, i64>(0))? {
             if id? != free {

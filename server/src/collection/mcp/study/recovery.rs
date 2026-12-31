@@ -412,6 +412,26 @@ pub(crate) fn settle(root: &crate::DataRoot, account: &str, epoch: i64) -> Resul
     let c = crate::collection::schema::open_mcp(&collection, false)?;
     journal.reconcile(&c, account, &current)
 }
+/// Before a data reset removes the collection and its intents. A batch of
+/// submitted reviews that did commit still turns into its lasting receipts.
+/// The reset has already ended the old epoch, so use each intent's own name.
+pub(crate) fn settle_removed(root: &crate::DataRoot, account: &str) -> Result<()> {
+    let path = root.state().join("study.sqlite");
+    if check(&path, account).is_ok() {
+        return Ok(());
+    }
+    let journal = Journal::initialize(&path)?;
+    let generations = journal
+        .0
+        .prepare("SELECT DISTINCT generation FROM study_receipts WHERE account=?1 AND pending=1")?
+        .query_map([account], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    let c = crate::collection::schema::open_mcp(&root.collection_path(account)?, false)?;
+    for generation in generations {
+        journal.reconcile(&c, account, &generation)?;
+    }
+    Ok(())
+}
 pub(crate) fn purge(path: &Path, account: &str) -> Result<()> {
     if !path.try_exists()? {
         return Ok(());

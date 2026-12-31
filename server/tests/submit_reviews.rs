@@ -164,7 +164,7 @@ async fn new_learning_due_and_overdue_answers_store_what_web_study_stores() {
             assert_eq!(result["interval"]["value"], interval);
             let days = (result["due_at_ms"].as_i64().unwrap() - now()) as f64 / 86_400_000.0;
             assert!((days - interval as f64).abs() <= 1.0, "{result}");
-        } else { assert_eq!(result["due_at_ms"], due * 1000); }
+        } else if logged < 0 { assert_eq!(result["due_at_ms"], due * 1000); }
     }
     h.stop().await;
 }
@@ -279,6 +279,9 @@ async fn refused_cards_never_stop_the_others_and_can_be_sent_again() {
     c.execute("UPDATE cards SET queue=-1 WHERE id=?1", [OVERDUE]).unwrap();
     c.execute("UPDATE cards SET did=2,odid=1,odue=5 WHERE id=?1", [EARLY]).unwrap();
     c.execute("UPDATE cards SET did=99 WHERE id=?1", [NEW_EASY]).unwrap();
+    // A sibling whose stored row cannot be read refuses only its own note.
+    c.execute("INSERT INTO cards SELECT 109,nid,did,ord,mod,usn,9,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards WHERE id=?1", [SIBLING]).unwrap();
+    c.execute("UPDATE cards SET nid=19 WHERE id IN(109,?1)", [SIBLING]).unwrap();
     // A second preset that the scheduler refuses.
     let mut preset = DeckConfigMessage::builtin_defaults();
     preset.set_fsrs_params_6(vec![1.0; 34]);
@@ -290,15 +293,15 @@ async fn refused_cards_never_stop_the_others_and_can_be_sent_again() {
     c.execute("UPDATE cards SET did=3 WHERE id=?1", [LEECH]).unwrap();
     let suspended: String = c.query_row("SELECT quote(due)||quote(ivl)||quote(mod)||quote(usn)||data FROM cards WHERE id=?1", [OVERDUE], |r| r.get(0)).unwrap();
     let sent = [review("a", NEW, "good"), review("b", DUE, "good"), review("c", OVERDUE, "good"), review("d", EARLY, "good"),
-        review("e", NEW_EASY, "good"), review("f", LEECH, "good"), review("g", LEARNING, "easy")];
+        review("e", NEW_EASY, "good"), review("f", LEECH, "good"), review("h", SIBLING, "good"), review("g", LEARNING, "easy")];
     let results = submit(&h, &key, &sent).await;
-    assert_eq!(statuses(&results), ["not_found", "accepted", "suspended", "filtered_deck", "unsupported_card", "unsupported_preset", "accepted"]);
+    assert_eq!(statuses(&results), ["not_found", "accepted", "suspended", "filtered_deck", "unsupported_card", "unsupported_preset", "unsupported_card", "accepted"]);
     assert_eq!(results[2], json!({"review_id":"c","status":"suspended"}));
     assert_eq!(count(&c, "SELECT count(*) FROM revlog"), 2);
     assert_eq!(c.query_row("SELECT quote(due)||quote(ivl)||quote(mod)||quote(usn)||data FROM cards WHERE id=?1", [OVERDUE], |r| r.get::<_, String>(0)).unwrap(), suspended);
     c.execute("UPDATE cards SET queue=2 WHERE id=?1", [OVERDUE]).unwrap();
     assert_eq!(statuses(&submit(&h, &key, &sent).await),
-        ["not_found", "already_recorded", "accepted", "filtered_deck", "unsupported_card", "unsupported_preset", "already_recorded"]);
+        ["not_found", "already_recorded", "accepted", "filtered_deck", "unsupported_card", "unsupported_preset", "unsupported_card", "already_recorded"]);
     // A call that records nothing changes nothing, not even the stamps.
     let stamps = "SELECT usn||':'||mod FROM col";
     let before: String = c.query_row(stamps, [], |r| r.get(0)).unwrap();
@@ -320,13 +323,16 @@ async fn buried_cards_count_nowhere_and_times_stay_between_the_last_review_and_n
         .map(|b| ProtoBlob::<meguri_model::proto::deck::DeckCommon>::decode(&b).unwrap().clone()).unwrap();
     let known = count(&c, &format!("SELECT json_extract(data,'$.lrt') FROM cards WHERE id={LEARNING}")) * 1000;
     let begin = now();
+    // A long run of taken IDs, with a much later row at the end of the table.
+    c.execute_batch(&format!("WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<1499) INSERT INTO revlog SELECT {begin}-7200000+i,1,0,3,1,1,2500,1,1 FROM n;")).unwrap();
     let timed = |name: &str, card: i64, at: i64, taken: u64| json!({"review_id":name,"card_id":card.to_string(),"rating":"good","answered_at_ms":at,"taken_ms":taken});
     let hour_ago = begin - 3_600_000;
     let results = submit(&h, &key, &[
         timed("buried", OVERDUE, hour_ago, 5000), timed("collides", DUE, hour_ago, 9_000_000), timed("ancient", LEARNING, 0, 0),
-        timed("future", EARLY, begin + 9 * DAY * 1000, 1), timed("step", NEW, hour_ago, 1), timed("next", NEW, 0, 1),
+        timed("future", EARLY, begin + 9 * DAY * 1000, 1), timed("step", NEW, hour_ago, 1), timed("next", NEW, 0, 1), timed("run", LEECH, begin - 7_200_000, 1),
     ]).await;
-    assert_eq!(statuses(&results), vec!["accepted"; 6]);
+    assert_eq!(statuses(&results), vec!["accepted"; 7]);
+    assert_eq!(c.query_row("SELECT id FROM revlog WHERE cid=?1", [LEECH], |r| r.get::<_, i64>(0)).unwrap(), begin - 7_200_000 + 1500);
     let row = |card: i64, n: i64| c.query_row("SELECT id,time FROM revlog WHERE cid=?1 ORDER BY id LIMIT 1 OFFSET ?2", [card, n], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
     let last = |card: i64| count(&c, &format!("SELECT json_extract(data,'$.lrt') FROM cards WHERE id={card}"));
     assert_eq!(row(OVERDUE, 0), (hour_ago, 5000));
@@ -341,7 +347,7 @@ async fn buried_cards_count_nowhere_and_times_stay_between_the_last_review_and_n
     assert!(results[4]["due_at_ms"].as_i64().unwrap() >= begin, "{}", results[4]);
     assert_eq!(count(&c, &format!("SELECT queue FROM cards WHERE id={OVERDUE}")), 2, "a buried card becomes active");
     let common = counts(&c);
-    assert_eq!((common.review_studied, common.new_studied), (2, 1), "the buried card is in neither count");
+    assert_eq!((common.review_studied, common.new_studied), (3, 1), "the buried card is in neither count");
     h.stop().await;
 }
 
@@ -472,6 +478,10 @@ async fn a_grant_needs_write_access_but_no_management_approval() {
     h.stop().await;
 }
 
+fn digits(c: &Connection, column: &str) -> String {
+    json!(c.query_row(&format!("SELECT {column} FROM review_receipts"), [], |r| r.get::<_, Vec<u8>>(0)).unwrap()).to_string()
+}
+
 #[tokio::test]
 async fn receipts_outlive_a_data_reset_and_end_with_the_account() {
     let h = Harness::new().await;
@@ -485,6 +495,11 @@ async fn receipts_outlive_a_data_reset_and_end_with_the_account() {
     submit(&h, &key, &sent).await;
     let receipts = Connection::open(h.path().join("state/study.sqlite")).unwrap();
     let held = "SELECT count(*) FROM review_receipts";
+    // As after a failed completion: committed, but still only an intent.
+    let body: String = receipts.query_row("SELECT json_object('changes',json('[]'),'outcome',json_object('submitted_reviews',json_array(json_object(
+        'id',json(?1),'content',json(?2),'at',created,'outcome',json(body))))) FROM review_receipts", params![digits(&receipts, "id"), digits(&receipts, "content")], |r| r.get(0)).unwrap();
+    receipts.execute("DELETE FROM review_receipts", []).unwrap();
+    receipts.execute("INSERT INTO study_receipts VALUES(?1,'0:generated','reviews:generated',X'00',?2,1,?3)", params![id, now(), body]).unwrap();
     assert_eq!(h.post(&format!("/api/admin/accounts/{id}/reset-data"), json!({}), Some(&admin)).await.status(), 200);
     assert_eq!(count(&receipts, held), 1);
     // The device uploads its collection again, and the application repeats.

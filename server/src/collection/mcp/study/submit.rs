@@ -135,7 +135,8 @@ pub(crate) fn run<A: Authority>(
                     answered_at: review.answered_at,
                     taken: review.taken,
                 },
-            )?;
+            )
+            .map_err(begun)?;
             let full = answered.is_ok() && !fits(capture.used(&tx)?);
             if full && !recorded.is_empty() {
                 // Save the others first; this one starts the next commit.

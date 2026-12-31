@@ -84,6 +84,8 @@ pub(crate) fn insert(c: &Connection, job: &Pending) -> Result<()> {
 pub(crate) fn finish(root: &DataRoot, mut job: Pending, reservation: super::root::ProvisionReservation) -> Result<Option<crate::accounts::AccountStorage>> {
     // Also cover recreate intents left by older/interrupted cleanup. The
     // lifecycle barrier remains held until this purge and provisioning finish.
+    // Best effort: the reset removes an unreadable or already removed collection too.
+    let _ = crate::collection::mcp::study::recovery::settle_removed(root,&job.id);
     crate::collection::mcp::management::journal::purge_account(&root.state().join("mcp-operations.sqlite"),&job.id)?;
     super::feedback::purge_account(&super::feedback::path(root), &job.id)?;
     if job.phase=="purge" {

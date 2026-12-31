@@ -46,6 +46,11 @@ doubled review.
   classified all of them as public. The pinned hashes of the private-token scan are not
   refreshed here, because this machine has no token set.
 
+CodeRabbit found seven minor points, all fixed: an unreadable sibling or parent deck
+failed the batch; a data reset dropped the receipts of a batch that had committed but not
+completed; more than 1,000 taken history IDs in a row could move an answer to the end of
+the history; one late `busy` could follow a save; and three texts or assertions.
+
 Accepted: consent text for older limited connections stays as it is. The Worker shares
 it, and does not record reviews.
 
