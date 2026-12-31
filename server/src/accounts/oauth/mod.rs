@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 const PENDING_SECONDS: i64 = 600;
 const CODE_SECONDS: i64 = 60;
 const ACCESS_SECONDS: i64 = 900;
+/// A grant ends this long after its tokens were last issued. Access tokens are
+/// short, so an application in use always refreshes within it.
 const FAMILY_SECONDS: i64 = 30 * 86400;
 const RECORD_LIMIT: i64 = 10_000;
 const TOKEN_LIMIT: i64 = 100_000;
@@ -47,7 +49,9 @@ fn prune(c: &Connection) -> Result<()> {
         [],
     )?;
     c.execute("DELETE FROM oauth_grants WHERE expires_at<=?1", [t])?;
-    c.execute("DELETE FROM oauth_tokens WHERE kind='access' AND expires_at<=?1", [t])?;
+    // A grant in use outlives its consumed refresh tokens. Each is kept for the
+    // time it could have been presented, so its replay still ends the grant.
+    c.execute("DELETE FROM oauth_tokens WHERE expires_at<=?1", [t])?;
     Ok(())
 }
 fn room(c: &Connection, table: &'static str, limit: i64, additional: i64) -> Result<()> {
@@ -311,6 +315,7 @@ impl Authority {
     pub(crate) fn grant_id(&self) -> &str { &self.grant }
     pub(crate) fn client_id(&self) -> &str { &self.client }
     pub(crate) fn can_write(&self) -> bool { self.write }
+    pub(crate) fn is_key(&self) -> bool { self.credential == Credential::Key }
     pub(crate) fn can_manage(&self) -> bool { self.write && self.manage }
     pub(crate) fn can_preview_media(&self) -> bool { self.permissions_v2 || (self.can_manage() && self.allow_media) }
     pub(crate) fn require(mut self, access: Access) -> Result<Self> {
@@ -378,7 +383,7 @@ impl Service {
             a.require(required_access)
         }).await
     }
-    /// Keys only: an OAuth access token is bound to the /mcp resource.
+    /// An API key, not an OAuth access token.
     pub(crate) async fn api_authority(&self, token: &str, access: Access) -> Result<Authority> {
         self.key_authority(keys::digest(token).ok_or(Error::new("invalid_token"))?,access).await
     }

@@ -185,7 +185,10 @@ impl Service {
             let requested_scope=requested_scope.as_deref().map(policy::permissions).transpose()?;
             if requested_scope.is_some_and(|w| w != (row.write,row.manage && !row.permissions_v2)) { return Err(Error::new("invalid_scope")); }
             prune(&tx)?;
-            let access_expiry=pair.insert(&tx,&row.grant,row.expires)?;
+            // Use keeps the grant: only 30 days without a refresh end it.
+            let expires=row.expires.max(now()+FAMILY_SECONDS);
+            tx.execute("UPDATE oauth_grants SET expires_at=?2 WHERE id=?1",params![row.grant,expires])?;
+            let access_expiry=pair.insert(&tx,&row.grant,expires)?;
             tx.execute("UPDATE oauth_tokens SET consumed=1 WHERE hash=?1",[hash.as_slice()])?;
             tx.commit()?;
             Ok(Some(pair.response(row.write,row.manage && !row.permissions_v2,access_expiry)))

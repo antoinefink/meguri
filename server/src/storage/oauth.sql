@@ -20,7 +20,7 @@ CREATE TABLE oauth_grants (
  created_at INTEGER NOT NULL,
  expires_at INTEGER NOT NULL,
  revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)),
- CHECK(expires_at>created_at AND expires_at<=created_at+2592000)
+ CHECK(expires_at>created_at)
 );
 CREATE INDEX oauth_grants_account ON oauth_grants(account_id);
 CREATE TABLE oauth_codes (

@@ -184,17 +184,18 @@ async fn legacy_requested_scope_does_not_infer_v2_from_write() {
 }
 
 #[tokio::test]
-async fn v2_expiry_does_not_slide_on_refresh_and_prunes_proof() {
+async fn v2_refresh_moves_the_expiry_and_an_expired_grant_loses_its_proof() {
     let f = Fixture::new().await;
     let (_,_,tokens) = approve(&f,true,"read_write",Some(2)).await;
     let a = f.s.mcp_authority(tokens["access_token"].as_str().unwrap(),Access::Manage).await.unwrap();
     let id = a.grant_id().to_owned();
-    let expires = f.s.metadata.run({ let id=id.clone(); move |c| {
-        Ok(c.query_row::<i64,_,_>("SELECT expires_at FROM oauth_grants WHERE id=?1",[id],|r|r.get(0))?)
+    f.s.metadata.run({ let id=id.clone(); move |c| {
+        c.execute("UPDATE oauth_grants SET expires_at=?2+60 WHERE id=?1",params![id,now()])?;
+        Ok(())
     }}).await.unwrap();
     let rotated = serde_json::to_value(f.s.oauth_token(refresh_request(tokens["refresh_token"].as_str().unwrap())).await.unwrap()).unwrap();
     f.s.metadata.run({ let id=id.clone(); move |c| {
-        assert_eq!(c.query_row::<i64,_,_>("SELECT expires_at FROM oauth_grants WHERE id=?1",[&id],|r|r.get(0))?,expires);
+        assert!(c.query_row::<i64,_,_>("SELECT expires_at FROM oauth_grants WHERE id=?1",[&id],|r|r.get(0))?>now()+FAMILY_SECONDS-60);
         c.execute("UPDATE oauth_grants SET created_at=?2-2592000,expires_at=?2 WHERE id=?1",params![id,now()])?;
         Ok(())
     }}).await.unwrap();

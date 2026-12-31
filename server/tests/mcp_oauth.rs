@@ -10,7 +10,7 @@ mod read_group;
 mod preview_media;
 use support::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use meguri_sync_server::crypto;
+use meguri_sync_server::{Config, crypto};
 use reqwest::{Client, redirect::Policy};
 use serde_json::{Value,json};
 use std::collections::BTreeMap;
@@ -309,6 +309,106 @@ async fn consent_read_identifies_bound_account_and_session_switch_never_redirect
         let listing:Value=h.get("/api/me/mcp-grants",Some(cookie)).await.json().await.unwrap();
         assert_eq!(listing["data"]["grants"],json!([]));
     }
+    h.stop().await;
+}
+
+/// A connection made like any current one: the consent page names version 2.
+async fn connect(h: &Harness, c: &Client, cookie: &str, client: (&str,&str), write: bool) -> Value {
+    let verifier=crypto::random_token().unwrap();
+    let mut p=authorization(&verifier,true);
+    p.insert("client_id".into(),client.0.into());
+    p.insert("redirect_uri".into(),client.1.into());
+    let r=c.get(format!("{}/oauth/authorize?{}",h.base,encoded(&p))).send().await.unwrap();
+    assert_eq!(r.status(),302);
+    let handle=r.headers()["location"].to_str().unwrap().split_once("#request=").unwrap().1.to_owned();
+    assert_eq!(h.post("/api/mcp/authorization/read",json!({"request":handle}),Some(cookie)).await.status(),200);
+    let r=h.post("/api/mcp/authorization/decide",json!({"request":handle,"decision":if write {"read_write"} else {"read"},"permission_version":2}),Some(cookie)).await;
+    let redirect=r.json::<Value>().await.unwrap()["data"]["redirect_to"].as_str().unwrap().to_owned();
+    assert!(redirect.starts_with(&format!("{}?",client.1)));
+    let code=url::Url::parse(&redirect).unwrap().query_pairs().find(|(k,_)|k=="code").unwrap().1.into_owned();
+    token_request(h,c,&[("grant_type","authorization_code"),("client_id",client.0),("code",&code),("code_verifier",&verifier)]).await.unwrap()
+}
+async fn token_request(h: &Harness, c: &Client, fields: &[(&str,&str)]) -> Option<Value> {
+    let mut p:BTreeMap<String,String>=fields.iter().map(|(k,v)|(k.to_string(),v.to_string())).collect();
+    p.insert("resource".into(),format!("{ORIGIN}/mcp"));
+    let r=c.post(format!("{}/oauth/token",h.base)).header("content-type","application/x-www-form-urlencoded").body(encoded(&p)).send().await.unwrap();
+    if r.status()!=200 {assert_eq!(r.json::<Value>().await.unwrap()["error"],"invalid_grant");return None;}
+    Some(r.json().await.unwrap())
+}
+async fn api_status(h: &Harness, bearer: &str, tool: &str, body: Value) -> (u16,Value,Option<String>) {
+    let r=h.client.post(format!("{}/api/v1/{tool}",h.base)).bearer_auth(bearer).json(&body).send().await.unwrap();
+    let challenge=r.headers().get("www-authenticate").map(|v|v.to_str().unwrap().to_owned());
+    (r.status().as_u16(),r.json().await.unwrap(),challenge)
+}
+
+/// meguri-sync-api P2 with an operator client, across restarts and removal.
+#[tokio::test]
+async fn another_application_uses_the_api_with_its_oauth_connection_until_it_ends() {
+    const APP:(&str,&str)=("https://reader.example.test/client.json","https://reader.example.test/oauth/callback");
+    let configured=|| Config::new(ORIGIN,"127.0.0.1:0".parse().unwrap()).unwrap()
+        .with_operator_clients(&json!({"reviewed":true,"clients":[{"id":APP.0,"redirect":APP.1,"name":"Generated reader"}]}).to_string()).unwrap();
+    let c=local_client();
+    let h=Harness::new().await;h.setup().await;
+    let cookie=h.login("root.admin",PASSWORD).await;
+    // Not registered yet: no application can name itself.
+    let mut p=authorization(&crypto::random_token().unwrap(),true);
+    p.insert("client_id".into(),APP.0.into());p.insert("redirect_uri".into(),APP.1.into());
+    assert_eq!(c.get(format!("{}/oauth/authorize?{}",h.base,encoded(&p))).send().await.unwrap().status(),400);
+    let h=Harness::reopen_with_config(h.stop().await,configured()).await;
+    let (key,_)=crate::api_keys::create(&h,&cookie,"Beside OAuth","read_write").await;
+    let read=connect(&h,&c,&cookie,APP,false).await;
+    let write=connect(&h,&c,&cookie,APP,true).await;
+    let (read,refresh)=(read["access_token"].as_str().unwrap().to_owned(),write["refresh_token"].as_str().unwrap().to_owned());
+    let write=write["access_token"].as_str().unwrap().to_owned();
+    let deck=json!({"name":"Made over OAuth"});
+    let reviews=json!({"minutes_west":0,"reviews":[{"review_id":"generated","card_id":"1","rating":"good","answered_at_ms":1,"taken_ms":1}]});
+    // Read means every read tool; Read + Write adds management, as for keys.
+    assert_eq!(api_status(&h,&read,"get_deck_tree",json!({})).await.0,200);
+    for (tool,body) in [("create_deck",deck.clone()),("submit_reviews",reviews.clone())] {
+        let (status,value,challenge)=api_status(&h,&read,tool,body).await;
+        assert_eq!((status,&value["error"]["code"]),(403,&json!("insufficient_scope")));
+        let challenge=challenge.unwrap();
+        assert!(challenge.contains("error=\"insufficient_scope\"") && challenge.contains("collection:write"),"{challenge}");
+    }
+    let (status,plan,_)=api_status(&h,&write,"create_deck",deck).await;
+    assert_eq!((status,&plan["status"]),(200,&json!("preview")));
+    assert_eq!(api_status(&h,&write,"apply_changes",json!({"plan_id":plan["plan_id"],"request_id":"oauth"})).await.1["status"],"committed");
+    // This blank collection has no FSRS setting: the call was admitted.
+    let (status,value,_)=api_status(&h,&write,"submit_reviews",reviews.clone()).await;
+    assert_eq!((status,&value["error"]["code"]),(422,&json!("unsupported_collection")));
+    // An older limited writer keeps its limits: reviews, but no management.
+    let limited=grant(&h,&c,&cookie,true,true).await["access_token"].as_str().unwrap().to_owned();
+    assert_eq!(api_status(&h,&limited,"submit_reviews",reviews).await.0,422);
+    let (status,value,challenge)=api_status(&h,&limited,"create_deck",json!({"name":"Refused"})).await;
+    assert_eq!((status,&value["error"]["code"]),(403,&json!("insufficient_scope")));
+    assert!(challenge.unwrap().contains("Reconnect Meguri and choose Read + Write"));
+    // The Origin rule and the key rules are the same as before.
+    let web=h.client.post(format!("{}/api/v1/get_deck_tree",h.base)).bearer_auth(&write).header("origin","https://reader.example.test").send().await.unwrap();
+    assert_eq!(web.status(),403);assert!(web.headers().get("access-control-allow-origin").is_none());
+    let (status,value,challenge)=api_status(&h,"meguri_wrong","get_deck_tree",json!({})).await;
+    assert_eq!((status,&value["error"]["code"],challenge.as_deref()),(401,&json!("invalid_key"),Some("Bearer")));
+    let (status,value,challenge)=api_status(&h,&crypto::random_token().unwrap(),"get_deck_tree",json!({})).await;
+    assert_eq!((status,&value["error"]["code"]),(401,&json!("invalid_token")));
+    assert!(challenge.unwrap().contains("/.well-known/oauth-protected-resource/mcp"));
+    // A restart with the same registration keeps the connection.
+    let h=Harness::reopen_with_config(h.stop().await,configured()).await;
+    assert_eq!(api_status(&h,&write,"get_deck_tree",json!({})).await.0,200);
+    let next=token_request(&h,&c,&[("grant_type","refresh_token"),("refresh_token",&refresh)]).await.unwrap();
+    let (write,refresh)=(next["access_token"].as_str().unwrap().to_owned(),next["refresh_token"].as_str().unwrap().to_owned());
+    // Revoking one connection in the browser leaves the other and the key.
+    let grants=h.get("/api/me/mcp-grants",Some(&cookie)).await.json::<Value>().await.unwrap()["data"]["grants"].as_array().unwrap().clone();
+    assert_eq!(grants.iter().filter(|g|g["client_name"]=="Generated reader").count(),2);
+    let id=grants.iter().find(|g|g["access"]=="read").unwrap()["id"].as_str().unwrap().to_owned();
+    assert_eq!(h.post(&format!("/api/me/mcp-grants/{id}/revoke"),json!({}),Some(&cookie)).await.status(),200);
+    assert_eq!(api_status(&h,&read,"get_deck_tree",json!({})).await.1["error"]["code"],"invalid_token");
+    assert_eq!(api_status(&h,&write,"get_deck_tree",json!({})).await.0,200);
+    // Removing the client ends the rest, also if it is registered again.
+    let h=Harness::reopen(h.stop().await).await;
+    assert_eq!(api_status(&h,&write,"get_deck_tree",json!({})).await.1["error"]["code"],"invalid_token");
+    let h=Harness::reopen_with_config(h.stop().await,configured()).await;
+    assert_eq!(api_status(&h,&write,"get_deck_tree",json!({})).await.0,401);
+    assert!(token_request(&h,&c,&[("grant_type","refresh_token"),("refresh_token",&refresh)]).await.is_none());
+    assert_eq!(api_status(&h,&key,"get_deck_tree",json!({})).await.0,200);
     h.stop().await;
 }
 

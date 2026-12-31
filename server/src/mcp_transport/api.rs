@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-//! The published tools over plain HTTP for API keys (meguri-sync-api P2–P4).
+//! The published tools over plain HTTP for API keys and OAuth access tokens
+//! (meguri-sync-api P2–P4).
 //! Only the envelope differs from `/mcp`: admission, argument parsing, dispatch,
 //! limits and logs are the shared ones.
 use super::*;
-use super::backend::KeyRefusal;
+use super::backend::ApiRefusal;
 use std::sync::LazyLock;
 
 const PREFIX: &str = "/api/v1/";
@@ -41,18 +42,23 @@ fn transport(status: StatusCode, reason: TransportFailure) -> Response {
 fn retry(response: &mut Response) {
     response.headers_mut().insert("retry-after", "1".parse().expect("static header"));
 }
-fn refused(refusal: KeyRefusal, stage: Stage) -> Response {
+fn refused(refusal: ApiRefusal, stage: Stage) -> Response {
+    let challenge = |status, code, message, value: &str| {
+        let mut response = error(status, code, message, stage, Outcome::Challenge);
+        response.headers_mut().insert("www-authenticate", value.parse().expect("server-built header"));
+        response
+    };
     match refusal {
-        KeyRefusal::Invalid => {
-            let mut response = error(StatusCode::UNAUTHORIZED, "invalid_key",
-                "Send a current API key as Authorization: Bearer <key>. Create one on this server's Connection page.", stage, Outcome::Challenge);
-            response.headers_mut().insert("www-authenticate", "Bearer".parse().expect("static header"));
-            response
-        }
-        KeyRefusal::ReadOnly => error(StatusCode::FORBIDDEN, "read_only_key",
+        ApiRefusal::InvalidKey => challenge(StatusCode::UNAUTHORIZED, "invalid_key",
+            "Send a current API key as Authorization: Bearer <key>. Create one on this server's Connection page.", "Bearer"),
+        ApiRefusal::InvalidToken(value) => challenge(StatusCode::UNAUTHORIZED, "invalid_token",
+            "This access token has expired or its connection has ended. Refresh it, or connect again. An API key starts with meguri_.", &value),
+        ApiRefusal::InsufficientScope(value) => challenge(StatusCode::FORBIDDEN, "insufficient_scope",
+            "This connection does not allow the call. Connect again and choose Read + Write.", &value),
+        ApiRefusal::ReadOnlyKey => error(StatusCode::FORBIDDEN, "read_only_key",
             "This API key can only read. Use a key with Read + Write access.", stage, Outcome::Challenge),
-        KeyRefusal::Unavailable => error(StatusCode::SERVICE_UNAVAILABLE, "unavailable",
-            "The server cannot check API keys right now. Try again later.", stage, Outcome::Internal),
+        ApiRefusal::Unavailable => error(StatusCode::SERVICE_UNAVAILABLE, "unavailable",
+            "The server cannot check credentials right now. Try again later.", stage, Outcome::Internal),
     }
 }
 fn invalid(reason: ValidationError) -> Response {
@@ -80,7 +86,7 @@ fn status(failure: ToolFailure) -> StatusCode {
     }
 }
 
-struct Ready<A> { authority: A, call: ToolCall }
+struct Ready<A> { authority: A, call: ToolCall, required: Access }
 /// What the logs may say, filled in as the request proves itself.
 struct Log { level: crate::config::LogLevel, started: std::time::Instant, operation: DiagnosticOperation, call: Option<CallRecord> }
 impl Log {
@@ -102,10 +108,10 @@ async fn handle<A: Clone + Send + Sync + 'static>(AxumState(state): AxumState<Ar
     };
     // As for /mcp: a possibly committing call completes and is logged even if
     // its caller leaves, and a panic becomes a response.
-    let (backend, held) = (state.backend.clone(), lease.clone());
+    let (backend, authorizer, held) = (state.backend.clone(), state.authorizer.clone(), lease.clone());
     let response = tokio::spawn(async move {
         let _until_logged = held;
-        let response = tokio::spawn(async move { respond(&*backend, ready).await }).await.unwrap_or_else(|_| internal());
+        let response = tokio::spawn(async move { respond(&*backend, &*authorizer, ready).await }).await.unwrap_or_else(|_| internal());
         log.write(response)
     }).await.unwrap_or_else(|_| internal());
     retain(response, incoming, lease, state)
@@ -126,11 +132,11 @@ async fn prepare<A: Clone + Send + Sync + 'static>(
     let capture = |arguments: Value, authority: &A| logged.then(|| CallRecord::capture(&describe(arguments))).flatten()
         .map(|call| call.called_by(state.authorizer.caller(authority)));
     // Strangers never get their body read, nor write to the log.
-    let authority = match state.authorizer.authorize_key(&parts.headers, required).await {
+    let authority = match state.authorizer.authorize_api(&parts.headers, required).await {
         Ok(authority) => authority,
         Err(refusal) => {
-            if refusal == KeyRefusal::ReadOnly && logged {
-                if let Ok(authority) = state.authorizer.authorize_key(&parts.headers, Access::Read).await { log.call = capture(json!({}), &authority); }
+            if matches!(refusal, ApiRefusal::ReadOnlyKey | ApiRefusal::InsufficientScope(_)) && logged {
+                if let Ok(authority) = state.authorizer.authorize_api(&parts.headers, Access::Read).await { log.call = capture(json!({}), &authority); }
             }
             return Err(refused(refusal, Stage::Authorization));
         }
@@ -145,18 +151,14 @@ async fn prepare<A: Clone + Send + Sync + 'static>(
     let Ok(Value::Object(arguments)) = json::parse(raw) else { return Err(invalid(ValidationError::Json)); };
     if logged { log.call = capture(Value::Object(arguments.clone()), &authority); }
     let call = portable_wire::tool_call(name, arguments, raw).map_err(invalid)?;
-    Ok(Ready { authority, call })
+    Ok(Ready { authority, call, required })
 }
 
-async fn respond<A: 'static>(backend: &dyn Backend<A>, ready: Ready<A>) -> Response {
-    let called = match call_tool(backend, ready.authority, ready.call).await {
+async fn respond<A: Clone + 'static>(backend: &dyn Backend<A>, authorizer: &dyn Authorizer<A>, ready: Ready<A>) -> Response {
+    let called = match call_tool(backend, ready.authority.clone(), ready.call).await {
         Ok(called) => called,
-        // The key ended or lost its account after admission.
-        Err(response) => return refused(match response.status() {
-            StatusCode::UNAUTHORIZED => KeyRefusal::Invalid,
-            StatusCode::FORBIDDEN => KeyRefusal::ReadOnly,
-            _ => KeyRefusal::Unavailable,
-        }, Stage::Dispatch),
+        // The credential ended or lost its account after admission.
+        Err(response) => return refused(authorizer.refuse_api(&ready.authority, response.status(), ready.required), Stage::Dispatch),
     };
     let mut value = called.value;
     if let Some(failure) = called.failure {
@@ -179,7 +181,9 @@ fn description() -> Value {
     for tool in descriptors::descriptors() {
         let name = tool["name"].as_str().expect("tool name");
         let access = if descriptors::access(name) == Some(Access::Read) { "read" } else { "read_write" };
+        let scopes = descriptors::access(name).map_or(&[][..], Access::scopes);
         paths.insert(format!("/{name}"), json!({"post":{
+            "security":[{"key":[]},{"oauth":scopes}],
             "operationId":name, "summary":name.replace('_', " "), "description":tool["description"], "x-meguri-access":access,
             "requestBody":{"required":false, "content":{"application/json":{"schema":tool["inputSchema"]}}},
             "responses":{
@@ -191,12 +195,15 @@ fn description() -> Value {
     json!({
         "openapi":"3.1.0",
         "info":{"title":"Meguri Sync API", "version":env!("CARGO_PKG_VERSION"),
-            "description":"Read and change the synced collection of one account. Create a key on the server's Connection page and send it as a bearer. Tools marked read_write in x-meguri-access need a Read + Write key. create_note, edit_note, store_media and submit_reviews save at once. Other changes return a preview; commit it with apply_changes."},
+            "description":"Read and change the synced collection of one account. Create a key on the server's Connection page and send it as a bearer, or connect with OAuth if the server's operator registered your application. Tools marked read_write in x-meguri-access need Read + Write access. create_note, edit_note, store_media and submit_reviews save at once. Other changes return a preview; commit it with apply_changes."},
         "servers":[{"url":"/api/v1"}],
         "security":[{"key":[]}],
         "paths":paths,
         "components":{
-            "securitySchemes":{"key":{"type":"http", "scheme":"bearer"}},
+            "securitySchemes":{"key":{"type":"http", "scheme":"bearer"},
+                "oauth":{"type":"oauth2", "description":"Public client with S256 PKCE and no client secret. Send resource with this server's origin followed by /mcp in both requests.",
+                    "flows":{"authorizationCode":{"authorizationUrl":"/oauth/authorize", "tokenUrl":"/oauth/token", "refreshUrl":"/oauth/token",
+                        "scopes":{"collection:read":"Read the collection", "collection:write":"Change the collection"}}}}},
             "responses":{"Error":{"description":"The request failed.", "content":{"application/json":{"schema":{
                 "type":"object", "required":["error"], "properties":{"error":{"type":"object", "required":["code","message"],
                     "properties":{"code":{"type":"string"}, "message":{"type":"string"}}}}}}}}}

@@ -258,7 +258,7 @@ async fn absent_grant_revoke_revalidates_original_session_after_barrier_admissio
 }
 
 #[tokio::test]
-async fn expiry_is_exclusive_and_family_expiration_never_slides() {
+async fn expiry_is_exclusive_and_a_grant_ends_thirty_days_after_its_last_refresh() {
     let f=Fixture::new().await;
     let verifier=crypto::random_token().unwrap();
     let code=f.code(false,&verifier).await;
@@ -268,17 +268,30 @@ async fn expiry_is_exclusive_and_family_expiration_never_slides() {
     let (_,tokens)=f.tokens(true).await;
     let authority=f.s.mcp_authority(tokens["access_token"].as_str().unwrap(),false).await.unwrap();
     let grant=authority.grant_id().to_owned();
-    let before=f.s.metadata.run({let grant=grant.clone();move |c| Ok(c.query_row("SELECT expires_at FROM oauth_grants WHERE id=?1",[grant],|r|r.get::<_,i64>(0))?)}).await.unwrap();
-    f.s.oauth_token(refresh_request(tokens["refresh_token"].as_str().unwrap())).await.unwrap();
-    f.s.metadata.run(move |c| {
-        let after:i64=c.query_row("SELECT expires_at FROM oauth_grants WHERE id=?1",[&grant],|r|r.get(0))?;
-        assert_eq!(before,after);
-        // Preserve schema constraints while expiring the entire family.
-        c.execute("UPDATE oauth_grants SET created_at=?2-2592000,expires_at=?2 WHERE id=?1",params![grant,now()])?;
+    let first=tokens["refresh_token"].as_str().unwrap();
+    // Approved 90 days ago and last refreshed 29 days ago: still in use.
+    f.s.metadata.run({let grant=grant.clone();move |c| {
+        c.execute("UPDATE oauth_grants SET created_at=?2-90*86400,expires_at=?2+86400 WHERE id=?1",params![grant,now()])?;
+        c.execute("UPDATE oauth_tokens SET expires_at=?2+86400 WHERE grant_id=?1 AND kind='refresh'",params![grant,now()])?;
+        // A refresh token consumed long ago is no longer kept for its replay.
+        c.execute("INSERT INTO oauth_tokens VALUES(zeroblob(32),?1,'refresh',?2,1)",params![grant,now()])?;
         Ok(())
-    }).await.unwrap();
+    }}).await.unwrap();
+    let rotated=serde_json::to_value(f.s.oauth_token(refresh_request(first)).await.unwrap()).unwrap();
+    assert!(rotated["expires_in"].as_i64().unwrap()<=ACCESS_SECONDS);
+    let next=rotated["refresh_token"].as_str().unwrap();
+    f.s.metadata.run({let (grant,used,next)=(grant.clone(),crypto::bearer(first).unwrap(),crypto::bearer(next).unwrap());move |c| {
+        let slack=|at:i64| (now()+FAMILY_SECONDS-at).abs()<=60;
+        assert!(slack(c.query_row("SELECT expires_at FROM oauth_grants WHERE id=?1",[&grant],|r|r.get(0))?));
+        assert!(slack(c.query_row("SELECT expires_at FROM oauth_tokens WHERE hash=?1",[next.as_slice()],|r|r.get(0))?));
+        let mut held=c.prepare("SELECT hash FROM oauth_tokens WHERE grant_id=?1 AND consumed=1")?;
+        assert_eq!(held.query_map([&grant],|r|r.get::<_,Vec<u8>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?,[used.to_vec()]);
+        c.execute("UPDATE oauth_grants SET expires_at=?2 WHERE id=?1",params![grant,now()])?;
+        Ok(())
+    }}).await.unwrap();
+    // Thirty days without a refresh end everything, exactly on the second.
     assert!(f.s.mcp_recheck(authority,false).await.is_err());
-    assert!(f.s.oauth_token(refresh_request(tokens["refresh_token"].as_str().unwrap())).await.is_err());
+    assert!(f.s.oauth_token(refresh_request(next)).await.is_err());
 }
 
 #[cfg(feature="test-hooks")]
@@ -566,6 +579,36 @@ async fn management_authorizer_uses_complete_transport_and_hosted_scope_challeng
     assert!(value["result"]["_meta"]["mcp/www_authenticate"][0].as_str().unwrap().contains(&format!("scope=\"{}\"",policy::BOTH)));
     assert!(value["result"]["_meta"]["mcp/www_authenticate"][0].as_str().unwrap().contains("error_description=\"Reconnect Meguri and choose Read + Write\""));
     assert_eq!(value["result"]["content"][0]["text"],"Reconnect Meguri and choose Read + Write");
+}
+
+/// The path of every existing volume: a real store with the old constraint.
+#[cfg(feature="test-hooks")]
+#[tokio::test]
+async fn an_existing_store_loses_the_grant_limit_atomically_and_keeps_its_connections() {
+    let f=Fixture::new().await;
+    let (_,tokens)=f.tokens(true).await;
+    let read=|c: &Connection| -> Result<String> { Ok(c.query_row("SELECT (SELECT group_concat(id||created_at||expires_at||revoked) FROM oauth_grants)||(SELECT count(*) FROM oauth_tokens)||(SELECT count(*) FROM oauth_codes)||(SELECT count(*) FROM oauth_management)",[],|r|r.get(0))?) };
+    let limited=|c: &Connection| -> Result<bool> { Ok(c.query_row("SELECT instr(sql,'created_at+2592000')>0 FROM sqlite_schema WHERE name='oauth_grants'",[],|r|r.get(0))?) };
+    let before=f.s.metadata.run(move |c| {
+        c.pragma_update(None,"foreign_keys",false)?;
+        c.execute_batch("PRAGMA writable_schema=ON;
+            UPDATE sqlite_schema SET sql=replace(sql,'CHECK(expires_at>created_at)','CHECK(expires_at>created_at AND expires_at<=created_at+2592000)') WHERE name='oauth_grants';
+            PRAGMA writable_schema=RESET;")?;
+        c.pragma_update(None,"foreign_keys",true)?;
+        assert!(limited(c)?);
+        read(c)
+    }).await.unwrap();
+    let root=f.s.metadata.owner();
+    assert!(crate::test_hooks::storage_failure("oauth_grant_limit_before_commit",||root.upgrade_oauth()).is_err());
+    let c=crate::storage::open(root.database(),false).unwrap();
+    assert!(limited(&c).unwrap());assert_eq!(read(&c).unwrap(),before);
+    root.upgrade_oauth().unwrap();
+    assert!(!limited(&c).unwrap());assert_eq!(read(&c).unwrap(),before);
+    drop(c);root.check_initialized().unwrap();
+    // The old connection goes on and can now be extended past its first month.
+    assert!(f.s.mcp_authority(tokens["access_token"].as_str().unwrap(),true).await.is_ok());
+    f.s.metadata.run(|c| {c.execute("UPDATE oauth_grants SET created_at=created_at-29*86400,expires_at=expires_at-29*86400",[])?;Ok(())}).await.unwrap();
+    assert!(f.s.oauth_token(refresh_request(tokens["refresh_token"].as_str().unwrap())).await.is_ok());
 }
 
 #[tokio::test]

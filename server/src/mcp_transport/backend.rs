@@ -17,8 +17,10 @@ pub struct AuthorizationRequest<'a> {
     pub tool_name: Option<&'a str>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeyRefusal { Invalid, ReadOnly, Unavailable }
+/// Why the API refused a credential. An OAuth access token gets the server's
+/// own Bearer challenge, so a client can refresh or ask for more access.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApiRefusal { InvalidKey, ReadOnlyKey, InvalidToken(String), InsufficientScope(String), Unavailable }
 
 /// Implement with the MCP bearer verifier, never browser/native credentials.
 /// Resolve/validate this request's grant, canonical resource, expiration and
@@ -30,9 +32,12 @@ pub enum KeyRefusal { Invalid, ReadOnly, Unavailable }
 pub trait Authorizer<A>: Send + Sync + 'static {
     fn authorize<'a>(&'a self, request: AuthorizationRequest<'a>)
         -> BoxFuture<'a, Result<A, Response>>;
-    /// The API's bearer: an API key only, never an OAuth access token.
-    fn authorize_key<'a>(&'a self, _headers: &'a HeaderMap, _required: Access)
-        -> BoxFuture<'a, Result<A, KeyRefusal>> { Box::pin(async { Err(KeyRefusal::Invalid) }) }
+    /// The API's bearer: an API key, or an OAuth access token of `/mcp`.
+    fn authorize_api<'a>(&'a self, _headers: &'a HeaderMap, _required: Access)
+        -> BoxFuture<'a, Result<A, ApiRefusal>> { Box::pin(async { Err(ApiRefusal::InvalidKey) }) }
+    /// The same refusal for an authority that ended, or lacks access, after
+    /// `authorize_api` admitted it.
+    fn refuse_api(&self, _authority: &A, _status: axum::http::StatusCode, _required: Access) -> ApiRefusal { ApiRefusal::Unavailable }
     /// What the tool-call log may say about a verified authority (M17).
     /// Calls without it are not logged.
     #[cfg(meguri_native_server)]

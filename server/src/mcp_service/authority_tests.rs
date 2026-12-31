@@ -64,6 +64,26 @@ impl Fixture {
     }
 }
 
+/// `/api/v1` answers for a grant that ends after it was admitted.
+#[tokio::test]
+async fn an_api_call_of_a_late_ended_grant_gets_its_challenge_and_changes_nothing() {
+    use transport::{Backend as _, backend::ApiRefusal};
+    let f=Fixture::new(true).await;
+    let bridge=McpService::new(f.service.clone());
+    let headers=|token: &str| axum::http::HeaderMap::from_iter([("authorization".parse().unwrap(),format!("Bearer {token}").parse().unwrap())]);
+    let authority=bridge.authorize_api(&headers(&f.token),Access::Write).await.unwrap();
+    // This writer was approved without management.
+    assert!(matches!(bridge.authorize_api(&headers(&f.token),Access::Manage).await,Err(ApiRefusal::InsufficientScope(v)) if v.contains("Reconnect Meguri")));
+    let before=f.snapshot();
+    f.service.metadata.run(|c|{c.execute("UPDATE oauth_grants SET revoked=1",[])?;Ok(())}).await.unwrap();
+    let edit=transport::inputs::parse("create_note",json!({"deck_id":"1","note_type_id":"10","fields":{"Front":"late"}}).as_object().unwrap().clone()).unwrap();
+    let Err(transport::DispatchFailure::Challenge(response))=bridge.dispatch(authority.clone(),edit).await else {panic!("late grant wrote")};
+    assert!(matches!(bridge.refuse_api(&authority,response.status(),Access::Write),ApiRefusal::InvalidToken(v) if v.contains("invalid_token")));
+    assert!(matches!(bridge.authorize_api(&headers(&f.token),Access::Read).await,Err(ApiRefusal::InvalidToken(_))));
+    assert!(matches!(bridge.authorize_api(&headers("meguri_wrong"),Access::Read).await,Err(ApiRefusal::InvalidKey)));
+    assert_eq!(f.snapshot(),before);
+}
+
 #[cfg(feature="test-hooks")]
 #[tokio::test]
 async fn overlapping_same_account_read_only_searches_wait_and_both_return_the_note() {

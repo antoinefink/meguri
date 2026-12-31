@@ -45,7 +45,7 @@ fn prepare(h: &Harness, id: &str) -> i64 {
     c.execute("UPDATE deck_config SET config=?1", [ProtoBlob::new(preset).to_bytes().into_owned()]).unwrap();
     let today = i64::from(sched_day(&DayInputs { crt: created, creation_offset: creation_offset(Some(0)), rollover_hour: 4, now: second,
         offset: UtcOffset::from_seconds(3600).unwrap() }).today);
-    let mut card = |cid: i64, nid: i64, kind: i64, due: i64, interval: i64, lapses: i64, left: i64, data: Value| {
+    let card = |cid: i64, nid: i64, kind: i64, due: i64, interval: i64, lapses: i64, left: i64, data: Value| {
         c.execute("INSERT OR IGNORE INTO notes VALUES(?1,?2,10,0,0,'',?3,'Generated prompt',0,0,'')",
             params![nid, format!("generated-{nid}"), format!("Generated prompt {nid}\u{1f}Generated response")]).unwrap();
         let factor = if kind == 0 { 0 } else { 2500 };
@@ -162,9 +162,12 @@ async fn new_learning_due_and_overdue_answers_store_what_web_study_stores() {
         assert_eq!((&result["leech"], &result["suspended"]), (&json!(card == "108"), &json!(card == "108")));
         if kind == 2 {
             assert_eq!(result["interval"]["value"], interval);
-            let days = (result["due_at_ms"].as_i64().unwrap() - now()) as f64 / 86_400_000.0;
-            assert!((days - interval as f64).abs() <= 1.0, "{result}");
-        } else if logged < 0 { assert_eq!(result["due_at_ms"], due * 1000); }
+        }
+        // A day number becomes the start of that study day, 04:00 at UTC+1.
+        let created = count(&c, "SELECT crt FROM col");
+        let day = created.div_euclid(DAY) + due;
+        let expected = if logged < 0 { due } else { day * DAY + 3 * 3600 };
+        assert_eq!(result["due_at_ms"], expected * 1000, "{result}");
     }
     h.stop().await;
 }
