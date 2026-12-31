@@ -8,6 +8,7 @@ mod queue;
 pub(crate) mod recovery;
 mod render;
 pub(crate) mod session;
+pub(crate) mod submit;
 use crate::{Error, Result};
 pub(crate) use history::Capture;
 use rusqlite::Connection;

@@ -101,6 +101,8 @@ fn failure(error: Error) -> ToolFailure {
         "safety_unavailable" => ToolFailure::SafetyUnavailable,
         #[cfg(meguri_native_server)]
         "upload_capacity" => ToolFailure::UploadCapacity,
+        #[cfg(meguri_native_server)]
+        "review_capacity" => ToolFailure::ReviewCapacity,
         "attachment_invalid" => ToolFailure::AttachmentInvalid,
         "attachment_unavailable" => ToolFailure::AttachmentUnavailable,
         "attachment_conflict" => ToolFailure::AttachmentConflict,
@@ -166,6 +168,8 @@ impl transport::Backend<oauth::Authority> for McpService {
                     self.send_feedback(authority,input).await.map_err(|e|self.dispatch_failure(e,access))?;
                     ToolOutput::Read(json!({"status":"recorded"}))
                 }
+                ToolCall::SubmitReviews(input) => ToolOutput::Read(
+                    self.submit_reviews(authority,input).await.map_err(|e|self.dispatch_failure(e,access))?),
                 ToolCall::DownloadNotes(arguments) => {
                     let csv=arguments["format"]=="csv";
                     let (download_url,download_token,expires,revision)=self.download_notes(authority,arguments).await.map_err(|e|self.dispatch_failure(e,access))?;

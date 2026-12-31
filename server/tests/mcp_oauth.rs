@@ -3,7 +3,7 @@
 //! followed to any hosted client or configured public HTTPS origin.
 #[path = "support/attachment_formats.rs"]
 mod attachment_formats;
-mod support;
+use crate::support;
 #[path = "support/mcp_read_group.rs"]
 mod read_group;
 #[path = "support/mcp_preview_media.rs"]
@@ -312,7 +312,7 @@ async fn consent_read_identifies_bound_account_and_session_switch_never_redirect
     h.stop().await;
 }
 
-async fn grant(h: &Harness, c: &Client, cookie: &str, write: bool, claude: bool) -> Value {
+pub(crate) async fn grant(h: &Harness, c: &Client, cookie: &str, write: bool, claude: bool) -> Value {
     // No permission_version: exercise retained historical text-only grants.
     let verifier=crypto::random_token().unwrap();
     let mut p=authorization(&verifier,true);
@@ -337,7 +337,7 @@ async fn grant(h: &Harness, c: &Client, cookie: &str, write: bool, claude: bool)
     assert_eq!(r.status(),200);
     r.json().await.unwrap()
 }
-fn mcp_request(h: &Harness, c: &Client, token: &str, method: &str, params: Value) -> reqwest::RequestBuilder {
+pub(crate) fn mcp_request(h: &Harness, c: &Client, token: &str, method: &str, params: Value) -> reqwest::RequestBuilder {
     c.post(format!("{}/mcp",h.base)).bearer_auth(token).header("mcp-protocol-version","2025-11-25")
         .json(&json!({"jsonrpc":"2.0","id":"generated-request","method":method,"params":params}))
 }

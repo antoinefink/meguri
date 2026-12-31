@@ -8,6 +8,9 @@
 // common;`), as it did in a binary of its own.
 #![allow(clippy::duplicate_mod)]
 
+// The files that also share helpers with each other share this one.
+pub mod support;
+
 pub mod cold_start;
 
 #[path = "accounts.rs"]
@@ -62,3 +65,5 @@ pub mod session;
 pub mod transport;
 #[path = "study.rs"]
 pub mod study;
+#[path = "submit_reviews.rs"]
+pub mod submit_reviews;

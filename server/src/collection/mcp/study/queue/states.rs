@@ -200,6 +200,19 @@ impl Prediction {
         projection: &projection::Projection,
         _west: i32,
     ) -> Result<Self> {
+        let balancer = projection.balancer.as_ref();
+        Self::at(c, card, now, &projection.day, balancer, projection.practice)
+    }
+
+    /// The prediction itself needs no queue, only its study day and balancer.
+    pub(super) fn at(
+        c: &Connection,
+        card: &Card,
+        now: i64,
+        day: &meguri_sched::timing::SchedDay,
+        balancer: Option<&LoadBalancer>,
+        practice: bool,
+    ) -> Result<Self> {
         let rows = BorrowedRows(c);
         let cfg = SchedConfig::new(&rows);
         let member = rows
@@ -233,7 +246,7 @@ impl Prediction {
         let mut models = FsrsCache::default();
         let mut history = Vec::new();
         if !preview
-            && !projection.practice
+            && !practice
             && card.card_type != CardType::New
             && card.data.memory_state.is_none()
         {
@@ -246,7 +259,7 @@ impl Prediction {
             )
             .map_err(storage)?;
         }
-        let memory = if preview || projection.practice {
+        let memory = if preview || practice {
             card.data.memory_state
         } else {
             meguri_sched::memory::resolve::on_the_fly(
@@ -254,7 +267,7 @@ impl Prediction {
                 &preset,
                 card,
                 &history,
-                projection.day.next_day_at,
+                day.next_day_at,
             )
             .map_err(|_| unsupported())?
         };
@@ -270,18 +283,18 @@ impl Prediction {
             memory_state: memory,
             last_review_time: last,
             desired_retention: retention,
-            today: projection.day.today,
-            next_day_at: projection.day.next_day_at,
+            today: day.today,
+            next_day_at: day.next_day_at,
             now: now.div_euclid(1000),
             short_term_with_steps: short_term,
             learn_ahead: ahead,
         };
-        let states = if projection.practice {
+        let states = if practice {
             // Practice offers no intervals and makes no scheduler transition.
             meguri_sched::states::filtered::preview_states(&FilteredDeck::default(), ahead)
         } else if let Some(definition) = filtered.as_ref().filter(|_| preview) {
             meguri_sched::states::filtered::preview_states(definition, ahead)
-        } else if let Some(cache) = &projection.balancer {
+        } else if let Some(cache) = balancer {
             let mut chooser = cache.chooser(
                 preset_id,
                 preset.fields().bury_reviews.then_some(card.note_id),
@@ -313,8 +326,8 @@ impl Prediction {
             effective_home: token::effective_home_fingerprint(&preset, retention),
             short_term_with_steps: short_term,
             learn_ahead: ahead,
-            today: projection.day.today,
-            next_day_at: projection.day.next_day_at,
+            today: day.today,
+            next_day_at: day.next_day_at,
             history_memory: if card.data.memory_state.is_none() {
                 memory
             } else {

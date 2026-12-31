@@ -75,7 +75,7 @@ fn status(failure: ToolFailure) -> StatusCode {
             | ToolFailure::ResultTooLargeWithProgress {..} | ToolFailure::MeasuredTooLargeWithProgress {..}
             | ToolFailure::UnsupportedCollection | ToolFailure::AttachmentInvalid
             | ToolFailure::AttachmentUnavailable => StatusCode::UNPROCESSABLE_ENTITY,
-        ToolFailure::Busy | ToolFailure::SafetyUnavailable | ToolFailure::UploadCapacity => StatusCode::SERVICE_UNAVAILABLE,
+        ToolFailure::Busy | ToolFailure::SafetyUnavailable | ToolFailure::UploadCapacity | ToolFailure::ReviewCapacity => StatusCode::SERVICE_UNAVAILABLE,
         ToolFailure::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -191,7 +191,7 @@ fn description() -> Value {
     json!({
         "openapi":"3.1.0",
         "info":{"title":"Meguri Sync API", "version":env!("CARGO_PKG_VERSION"),
-            "description":"Read and change the synced collection of one account. Create a key on the server's Connection page and send it as a bearer. Tools marked read_write in x-meguri-access need a Read + Write key. create_note, edit_note and store_media save at once. Other changes return a preview; commit it with apply_changes."},
+            "description":"Read and change the synced collection of one account. Create a key on the server's Connection page and send it as a bearer. Tools marked read_write in x-meguri-access need a Read + Write key. create_note, edit_note, store_media and submit_reviews save at once. Other changes return a preview; commit it with apply_changes."},
         "servers":[{"url":"/api/v1"}],
         "security":[{"key":[]}],
         "paths":paths,

@@ -240,6 +240,8 @@ fn backend_arguments(raw: &[u8], name: &str) -> Result<(), ()> {
         "store_media" => mcp::Backend::parse::<inputs::StoreMedia>(raw).map(|_| ()),
         #[cfg(meguri_native_server)]
         "send_feedback" => mcp::Backend::parse::<inputs::SendFeedback>(raw).map(|_| ()),
+        #[cfg(meguri_native_server)]
+        "submit_reviews" => mcp::Backend::parse::<inputs::SubmitReviews>(raw).map(|_| ()),
         #[cfg(not(meguri_native_server))]
         "prepare_media_upload" => {
             #[derive(Deserialize)]

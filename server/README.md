@@ -177,6 +177,7 @@ Shared tools run on native and Worker backends; management tools below are nativ
 | Shared / read: objects and settings | `get_deck_tree`, `get_deck`, `get_note_type`, `list_tags`, `get_deck_options`, `list_presets`, `get_scheduling_preferences` |
 | Shared / read: checks and statistics | `validate_notes`, `find_duplicates`, `validate_note_type`, `check_collection`, `get_collection_stats`, `get_due_forecast`, `get_study_activity`, `get_sync_status` |
 | Shared / write: immediate legacy note writes and staging | `create_note`, `edit_note`, `prepare_media_upload` |
+| Native / write: graded reviews | `submit_reviews` saves at once and needs no management consent; see [Submit graded reviews](#submit-graded-reviews) |
 | Native / write with management consent | `store_media` publishes staged files immediately |
 | Native read tools for deck analysis | `audit_cards`, `download_notes`, `count_cards`, `simulate_workload` |
 | Native / read: feedback to the operator | `send_feedback` saves the message on the server, never in the collection |
@@ -240,7 +241,7 @@ curl "$ORIGIN/api/v1/search_notes" -H "Authorization: Bearer $KEY" \
 curl -X POST "$ORIGIN/api/v1/get_deck_tree" -H "Authorization: Bearer $KEY"
 ```
 
-`$ORIGIN/api/v1/openapi.json` describes all of them for tools that import OpenAPI. `create_note`, `edit_note` and `store_media` save at once, and `prepare_media_upload` only prepares an upload. Other changes return a preview with a `plan_id`; send it to `apply_changes` with a `request_id` of your own to commit it. Failures have an HTTP error status and `{"error":{"code","message"}}`. On 503 `busy`, wait a second and try again. MCP clients that accept a fixed bearer can use the same key at `/mcp`.
+`$ORIGIN/api/v1/openapi.json` describes all of them for tools that import OpenAPI. `create_note`, `edit_note`, `store_media` and `submit_reviews` save at once, and `prepare_media_upload` only prepares an upload. Other changes return a preview with a `plan_id`; send it to `apply_changes` with a `request_id` of your own to commit it. Failures have an HTTP error status and `{"error":{"code","message"}}`. On 503 `busy`, wait a second and try again. MCP clients that accept a fixed bearer can use the same key at `/mcp`.
 
 - A key keeps working after a password change, **Sign out everywhere** and a restart, until you revoke it. Previews, cursors and downloads that were in progress may have to be started again. Disabling or deleting the account and an offline safety restore end its keys.
 - A Read key can download the whole collection. Give each application its own key, keep keys out of URLs and web pages, and use the API from servers, scripts or native applications: it sends no CORS headers.
@@ -248,7 +249,25 @@ curl -X POST "$ORIGIN/api/v1/get_deck_tree" -H "Authorization: Bearer $KEY"
 - `recover-admin` keeps API keys too. If someone else may have had access to the account, also revoke its keys.
 - A release without API keys ignores them, and cannot end them when it disables an account or restores a safety point. Revoke keys before a downgrade unless they should work again after the next upgrade.
 
-Contract: `specs/servers/meguri-sync-api.md`.
+#### Submit graded reviews
+
+An application that shows cards itself sends the answers with `submit_reviews`. It needs a Read + Write key and has the effect of answering in Meguri: schedule, history, daily counts, siblings and leeches. Devices get the change in their next sync.
+
+```sh
+curl "$ORIGIN/api/v1/submit_reviews" -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" -d '{"minutes_west":-60,"reviews":[
+    {"review_id":"6f1c2a44-9d0e-4b53-8a3e-0c7a5b1f2d90","card_id":"1767000000000",
+     "rating":"good","answered_at_ms":1798714800000,"taken_ms":4200}]}'
+```
+
+- Send 1 to 100 reviews, oldest first. Each succeeds or fails alone, so read every `status` in `results`: `accepted`, `already_recorded`, `conflict`, `not_found`, `suspended`, `filtered_deck`, `unsupported_preset` or `unsupported_card`.
+- Give each answer its own `review_id` and keep it until you have the result. After a lost response or a 5xx error, send the same request again: within 30 days a repeat returns the first outcome and counts once.
+- Intervals start when the server handles the request. The history keeps `answered_at_ms`, moved between the card's last review and now if it lies outside, and `taken_ms` up to the preset's maximum.
+- `minutes_west` is the person's offset from UTC, positive to the west: Berlin is -60 in winter and -120 in summer.
+- Before a downgrade to a release without this tool, let applications finish sending. Such a release does not know the receipts, and leaves them behind when it deletes an account.
+- FSRS must be on for the collection, otherwise a call with new reviews fails with `unsupported_collection`.
+
+Contracts: `specs/servers/meguri-sync-api.md` and, for reviews, `specs/servers/meguri-collection-mcp.md` M18.
 
 ### Append fields to a note type
 
@@ -457,8 +476,8 @@ the version can still approve limited access without media or management. A lega
 can still edit notes and attach files without gaining management access.
 Existing management approvals keep their original permissions, including
 preview media only where previously selected. Refreshing a token preserves
-that choice. Reconnect for a new approval to expand access. Review recording,
-general media management and backup management remain unavailable.
+that choice. Reconnect for a new approval to expand access. `submit_reviews` needs write access
+only, so a limited write connection can use it. General media management and backup management remain unavailable.
 
 Check native `get_capabilities` for `modes.management` and `modes.preview_media`.
 A limited legacy writer receiving `insufficient_scope` must reconnect and

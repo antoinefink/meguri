@@ -762,3 +762,14 @@ last_used_at
 method_not_allowed
 request_timeout
 x-meguri-access
+# servers/meguri-collection-mcp M18 submitted reviews.
+submit_reviews
+review_id
+answered_at_ms
+taken_ms
+due_at_ms
+already_recorded
+filtered_deck
+unsupported_preset
+unsupported_card
+review_capacity

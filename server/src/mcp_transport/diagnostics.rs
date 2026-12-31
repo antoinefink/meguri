@@ -14,7 +14,7 @@ pub(super) enum Operation { Unknown, Discover, Initialize, Initialized, Ping, Li
     #[cfg(meguri_native_server)] SearchCards,
     #[cfg(meguri_native_server)] StoreMedia,
     #[cfg(meguri_native_server)] DownloadNotes,
-    #[cfg(meguri_native_server)] SendFeedback }
+    #[cfg(meguri_native_server)] SendFeedback, #[cfg(meguri_native_server)] SubmitReviews }
 impl Operation {
     pub fn classify(value: &serde_json::Value) -> Self {
         match value.get("method").and_then(serde_json::Value::as_str) {
@@ -43,6 +43,8 @@ impl Operation {
                 Some("download_notes") => Self::DownloadNotes,
                 #[cfg(meguri_native_server)]
                 Some("send_feedback") => Self::SendFeedback,
+                #[cfg(meguri_native_server)]
+                Some("submit_reviews") => Self::SubmitReviews,
                 #[cfg(meguri_native_server)]
                 Some(name) if crate::collection::mcp::management::known(name) => Self::Management,
                 Some(name) if super::descriptors::access(name) == Some(super::descriptors::Access::Read) => Self::CollectionRead,
@@ -73,6 +75,8 @@ impl Operation {
             Self::DownloadNotes => "download_notes",
             #[cfg(meguri_native_server)]
             Self::SendFeedback => "send_feedback",
+            #[cfg(meguri_native_server)]
+            Self::SubmitReviews => "submit_reviews",
         }
     }
 }

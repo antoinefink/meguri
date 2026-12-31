@@ -139,6 +139,13 @@ impl Capture {
         }
         Ok(Self { layouts })
     }
+    /// Rows and bytes held as preimages so far. JSON makes them several times
+    /// larger, so a batch must stop well before the limits above.
+    pub fn used(&self, c: &Connection) -> Result<(i64, i64)> {
+        Ok(c.query_row("SELECT n,b FROM temp.study_budget", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?)
+    }
     pub fn changes(&self, c: &Connection) -> Result<Vec<Change>> {
         let mut result = vec![];
         let mut bytes = 0;

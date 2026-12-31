@@ -101,6 +101,8 @@ impl Backend<FixtureAuthority> for Fixture {
                 #[cfg(meguri_native_server)]
                 ToolCall::SendFeedback(_) => ("send_feedback",Ok(ToolOutput::Read(json!({"status":"recorded"})))),
                 #[cfg(meguri_native_server)]
+                ToolCall::SubmitReviews(_) => ("submit_reviews",Ok(ToolOutput::Read(json!({"results":[]})))),
+                #[cfg(meguri_native_server)]
                 ToolCall::DownloadNotes(_) => ("download_notes",Ok(ToolOutput::Read(json!({"download_url":"https://generated.example.test/api/mcp/collection-download","download_token":"A".repeat(43),"expires_at":"2026-12-20T14:00:00Z","filename":"notes.jsonl","content_type":"application/x-ndjson","collection_revision":"generated"})))),
                 ToolCall::DownloadCollection => ("download_collection", Ok(ToolOutput::Download {
                     download_url:"https://generated.example.test/api/mcp/collection-download".into(), download_token:"A".repeat(43), expires_at:"2026-11-23T14:00:00Z".into(),
@@ -301,7 +303,7 @@ async fn both_lifecycles_list_real_descriptors_and_bind_each_call_to_its_bearer(
             "get_review_history","get_card_history","get_collection_stats","get_study_activity","get_due_forecast","get_sync_status","check_collection","validate_note_type",
         ].into_iter().collect();
         #[cfg(meguri_native_server)]
-        expected.extend(["count_cards","simulate_workload","audit_cards","download_notes","store_media","send_feedback"]);
+        expected.extend(["count_cards","simulate_workload","audit_cards","download_notes","store_media","send_feedback","submit_reviews"]);
         #[cfg(meguri_native_server)]
         expected.extend(crate::collection::mcp::management::descriptors().into_iter().map(|(name,_,_)|name));
         assert_eq!(tools.iter().map(|t|t["name"].as_str().unwrap()).collect::<std::collections::BTreeSet<_>>(),expected);

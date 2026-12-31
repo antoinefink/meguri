@@ -159,8 +159,8 @@
         "sha256": "e4102d681a7e9683a0724b1f9cf02afae3f1f1a8c2d9931a967cb7f7cdd9b040"
       },
       "src/api.ts": {
-        "bytes": 17456,
-        "sha256": "3b95a09ce5e8724af41b995cf1fc7ea393940878a5e3817d9a58ef861e0fd262"
+        "bytes": 17496,
+        "sha256": "15890846b321be77f405faaa39a9105a725b68ccc282ccb2aa9c9649d4b9a3e0"
       },
       "src/app.tsx": {
         "bytes": 18887,
@@ -359,8 +359,8 @@
         "sha256": "1f129420b3144cbcad3253b1291e67ac8566f2a3f83d40bd4fe1cb50184df9eb"
       },
       "tests/browser/mcp.spec.ts": {
-        "bytes": 52209,
-        "sha256": "a2aea0c5439d6d8495ae6078b119b6a3e49b47886cc6d7422f0f60efd090ca65"
+        "bytes": 52249,
+        "sha256": "26e2392c7867ae8ea806ea492a09797a978503373ad695e455d713b3d2d243d5"
       },
       "tests/browser/navigation.ts": {
         "bytes": 1775,
