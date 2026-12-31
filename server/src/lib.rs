@@ -6,6 +6,7 @@ pub mod backup_storage;
 pub mod collection;
 pub mod config;
 pub mod crypto;
+mod egress;
 pub mod error;
 pub mod httpapi;
 pub mod limits;

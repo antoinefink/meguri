@@ -90,7 +90,8 @@ impl Service {
     async fn oauth_exchange(&self, p: BTreeMap<String,String>) -> Result<TokenResponse> {
         let hash = secret_hash(required(&p,"code")?,"invalid_grant")?;
         let client_id = required(&p,"client_id")?.to_owned();
-        self.oauth_client(&client_id)?;
+        // An unknown client can only redeem a code that its document obtained.
+        if !self.oauth_unknown(&client_id) { self.oauth_client(&client_id)?; }
         let resource = resource(self.config.origin(),required(&p,"resource")?)?;
         let challenge = policy::verifier(required(&p,"code_verifier")?)?;
         let redirect = p.get("redirect_uri").cloned();
@@ -133,6 +134,9 @@ impl Service {
             let expires=t+FAMILY_SECONDS;
             tx.execute("INSERT INTO oauth_grants(id,account_id,generation,client,resource,write_scope,created_at,expires_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![grant_id,row.account,row.generation,row.request.client,row.request.resource,row.request.write,t,expires])?;
+            if let Some(name) = &row.request.document_name {
+                tx.execute("INSERT INTO oauth_client_documents(grant_id,redirect,name) VALUES(?1,?2,?3)",params![grant_id,row.request.redirect,name])?;
+            }
             if row.request.permissions_v2 {
                 tx.execute("INSERT INTO oauth_permissions_v2(grant_id) VALUES(?1)",[&grant_id])?;
             } else if row.request.manage {

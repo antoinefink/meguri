@@ -61,6 +61,8 @@ pub struct Config {
     pub native_compressed_bytes: NonZeroU64,
     pub native_decompressed_bytes: NonZeroU64,
     pub log_level: LogLevel,
+    /// Let clients that nobody registered identify themselves (M19).
+    pub unknown_clients: bool,
     operator_clients: Vec<OperatorClient>,
 }
 impl Config {
@@ -89,6 +91,7 @@ impl Config {
             native_compressed_bytes: NonZeroU64::new(104_857_600).unwrap(),
             native_decompressed_bytes: NonZeroU64::new(314_572_800).unwrap(),
             log_level: LogLevel::Off,
+            unknown_clients: true,
             operator_clients: Vec::new(),
         })
     }
@@ -103,7 +106,27 @@ impl Config {
     pub(crate) fn operator_clients(&self) -> &[OperatorClient] {
         &self.operator_clients
     }
+    pub fn parse_unknown_clients(value: &str) -> Result<bool> {
+        match value {
+            "on" => Ok(true),
+            "off" => Ok(false),
+            _ => Err(Error::field("mcp_unknown_clients")),
+        }
+    }
     pub fn server_url(&self) -> String {
         format!("{}/", self.origin)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unknown_clients_are_on_unless_switched_off_by_the_exact_word() {
+        assert!(Config::new("https://sync.example.test","127.0.0.1:0".parse().unwrap()).unwrap().unknown_clients);
+        assert_eq!((Config::parse_unknown_clients("on"),Config::parse_unknown_clients("off")),(Ok(true),Ok(false)));
+        for value in ["","OFF","0","false","no"," off"] {
+            assert_eq!(Config::parse_unknown_clients(value),Err(Error::field("mcp_unknown_clients")));
+        }
     }
 }

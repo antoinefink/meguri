@@ -57,6 +57,11 @@ async fn run() -> Result<()> {
             Err(std::env::VarError::NotPresent) => config,
             Err(std::env::VarError::NotUnicode(_)) => return Err(Error::field("mcp_clients")),
         };
+        config.unknown_clients = match std::env::var("MEGURI_SYNC_MCP_UNKNOWN_CLIENTS") {
+            Ok(value) => Config::parse_unknown_clients(&value)?,
+            Err(std::env::VarError::NotPresent) => true,
+            Err(std::env::VarError::NotUnicode(_)) => return Err(Error::field("mcp_unknown_clients")),
+        };
         config.log_level = match std::env::var("MEGURI_SYNC_LOG_LEVEL") {
             Ok(value) => meguri_sync_server::config::LogLevel::parse(&value)?,
             Err(std::env::VarError::NotPresent) => meguri_sync_server::config::LogLevel::Off,

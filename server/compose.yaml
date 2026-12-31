@@ -10,6 +10,8 @@ services:
       # Without a value here, Compose passes the variable on only if it is set.
       # Unset means no additional OAuth clients (server/README.md).
       MEGURI_SYNC_MCP_CLIENTS:
+      # "off" keeps out applications that nobody registered; unset means on.
+      MEGURI_SYNC_MCP_UNKNOWN_CLIENTS:
     user: "10001:10001"
     read_only: true
     cap_drop: [ALL]

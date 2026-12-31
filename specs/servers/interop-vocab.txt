@@ -775,3 +775,13 @@ unsupported_card
 review_capacity
 # servers/meguri-collection-mcp M2 additional OAuth clients.
 MEGURI_SYNC_MCP_CLIENTS
+# servers/meguri-collection-mcp M19 applications that identify themselves.
+MEGURI_SYNC_MCP_UNKNOWN_CLIENTS
+client_host
+token_endpoint_auth_method
+token_endpoint_auth_methods_supported
+redirect_uris
+grant_types
+response_types
+client_secret
+client_secret_expires_at

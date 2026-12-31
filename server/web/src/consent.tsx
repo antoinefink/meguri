@@ -31,9 +31,10 @@ export function Consent({ request, clearRequest, me, onLogin, onSessionLoss, sup
   useEffect(() => {
     if (me || !request || finished.current) return;
     const controller = new AbortController(); setPreviewName(null);
-    void api<{ client_name?: unknown }>("/api/mcp/authorization/preview", { request }, controller.signal).then(result => {
+    void api<{ client_name?: unknown; client_host?: unknown }>("/api/mcp/authorization/preview", { request }, controller.signal).then(result => {
       if (controller.signal.aborted) return;
-      setPreviewName(typeof result?.client_name === "string" && result.client_name.trim() ? result.client_name : null);
+      const shown = result?.client_host === undefined ? result?.client_name : result.client_host;
+      setPreviewName(typeof shown === "string" && shown.trim() ? shown : null);
     }).catch(caught => {
       if (controller.signal.aborted) return;
       const error = asError(caught);
@@ -48,6 +49,7 @@ export function Consent({ request, clearRequest, me, onLogin, onSessionLoss, sup
     void api<MCPAuthorization>("/api/mcp/authorization/read", { request }, controller.signal).then(result => {
       if (controller.signal.aborted) return;
       if (!result || typeof result.username !== "string" || !result.username || typeof result.client_name !== "string" || !result.client_name || typeof result.redirect_host !== "string" || !result.redirect_host
+        || (result.client_host !== undefined && (typeof result.client_host !== "string" || !result.client_host))
         || (result.permission_version !== undefined && result.permission_version !== 2)
         || !Array.isArray(result.access_options) || !result.access_options.includes("read") || new Set(result.access_options).size !== result.access_options.length
         || result.access_options.some(option => option !== "read" && option !== "read_write" && !(option === "manage" && result.permission_version === undefined))) throw new ApiError("invalid_response");
@@ -87,12 +89,15 @@ export function Consent({ request, clearRequest, me, onLogin, onSessionLoss, sup
   if (!me && phase !== "unavailable" && phase !== "redirecting") return <CredentialsForm mode="login" token="" clearToken={() => {}} onLogin={onLogin} onSuccess={() => {}} support={support} link={link}
     compactLoginCopy={{ description: previewName ? <>Continue connecting <strong>{previewName}</strong> to Meguri.</> : "Sign in to continue connecting your client." }} />;
   return <Card className="auth-card consent-card"><CardHeader><CardTitle ref={heading} tabIndex={-1}>Connect a client</CardTitle>
-      {authorization && phase === "ready" && <CardDescription><strong>{authorization.client_name}</strong> wants access to your collection.</CardDescription>}
+      {authorization && phase === "ready" && (authorization.client_host
+        ? <CardDescription><strong className="consent-host">{authorization.client_host}</strong> wants access to your collection.</CardDescription>
+        : <CardDescription><strong>{authorization.client_name}</strong> wants access to your collection.</CardDescription>)}
     </CardHeader>
       <CardContent className="stack"><Outcome value={outcome} />
         {me && phase === "opening" && (outcome ? <Button variant="outline" onClick={() => setReadVisit(value => value + 1)}>Try loading request again</Button> : <p role="status">Loading connection request…</p>)}
         {authorization && phase === "ready" && <form noValidate aria-busy={pending} onSubmit={event => { event.preventDefault(); void decide(access); }}>
-          <FieldGroup><dl className="consent-details"><div><dt>Account</dt><dd><strong>{authorization.username}</strong></dd></div><div><dt>Callback hostname</dt><dd>{authorization.redirect_host}</dd></div></dl>
+          <FieldGroup>{authorization.client_host && <p className="consent-warning">Meguri has not reviewed this application. Continue only if you trust {authorization.client_host} and started this connection there.</p>}
+            <dl className="consent-details">{authorization.client_host && authorization.client_name !== authorization.client_host && <div><dt>Name it gives itself</dt><dd><bdi>{authorization.client_name}</bdi></dd></div>}<div><dt>Account</dt><dd><strong>{authorization.username}</strong></dd></div><div><dt>Callback hostname</dt><dd>{authorization.redirect_host}</dd></div></dl>
             <fieldset className="consent-choices" disabled={pending}><legend>Collection access</legend>
               {(["read", "read_write"] as const).filter(option => authorization.access_options.includes(option)).map(option => <Field key={option}>
                 <FieldLabel className="consent-option" htmlFor={`${prefix}-${option}`}><input id={`${prefix}-${option}`} type="radio" name="access" value={option} checked={access === option} onChange={() => setAccess(option)} aria-labelledby={`${prefix}-${option}-label`} aria-describedby={`${prefix}-${option}-description`} />

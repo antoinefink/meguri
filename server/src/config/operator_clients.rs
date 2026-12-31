@@ -23,8 +23,8 @@ fn invalid() -> Error { Error::field("mcp_clients") }
 
 /// A deliberately narrow HTTPS subset: exact canonical DNS URLs, no query,
 /// credentials, fragments, escapes, ports, wildcards or parser normalization.
-/// This checks strings only; neither configuration nor requests fetch a URL.
-fn https(value: &str) -> bool {
+/// This checks strings only. Client IDs of unknown applications follow it too.
+pub(crate) fn https(value: &str) -> bool {
     if value.len() > 2048 || !value.is_ascii()
         || value.bytes().any(|b| b <= b' ' || b >= 127 || b"%@\\*".contains(&b)) {
         return false;
@@ -48,15 +48,9 @@ impl OperatorClient {
             || !self.name.bytes().all(|b| b.is_ascii_alphanumeric() || b" -._".contains(&b)) {
             return Err(invalid());
         }
-        for id in ["https://chatgpt.com/oauth/client.json", "https://claude.ai/oauth/mcp-oauth-client-metadata"] {
-            let builtin = crate::accounts::oauth::client(id)?;
-            let host = url::Url::parse(id).map_err(|_| invalid())?;
-            if self.name.eq_ignore_ascii_case(builtin.name)
-                || [&self.id, &self.redirect].iter().any(|s| {
-                    url::Url::parse(s).is_ok_and(|u| u.host_str() == host.host_str())
-                }) {
-                return Err(invalid());
-            }
+        if crate::accounts::oauth::CLIENTS.iter().any(|builtin| self.name.eq_ignore_ascii_case(builtin.name))
+            || [&self.id, &self.redirect].iter().any(|url| crate::accounts::oauth::builtin_host(url)) {
+            return Err(invalid());
         }
         Ok(())
     }

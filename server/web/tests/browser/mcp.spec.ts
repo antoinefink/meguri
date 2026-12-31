@@ -28,7 +28,8 @@ async function synthetic(page: Page, origin: string, signedIn = true) {
     session: signedIn, options: ["read", "read_write"] as MCPAccess[], grants: [firstGrant, secondGrant],
     permissionVersion: 2 as unknown, allowMedia: undefined as boolean | undefined,
     readError: 0, decideError: 0, listError: 0, listAccount: null as string | null, revokeError: 0, loseDecisionResponse: false,
-    previewError: 0, previewName: client as unknown, previews: [] as object[], previewResponses: 0, pausePreview: null as Promise<void> | null,
+    clientName: client, clientHost: undefined as unknown,
+    previewError: 0, previewName: client as unknown, previewHost: undefined as string | undefined, previews: [] as object[], previewResponses: 0, pausePreview: null as Promise<void> | null,
     reads: [] as object[], decisions: [] as { request: string; decision: string; permission_version?: number; allow_media?: boolean }[], revocations: [] as string[],
     pauseDecision: null as Promise<void> | null, pauseRevoke: null as Promise<void> | null,
     pauseRead: null as Promise<void> | null, pauseList: null as Promise<void> | null, pauseIdentity: null as Promise<void> | null,
@@ -80,7 +81,7 @@ async function synthetic(page: Page, origin: string, signedIn = true) {
       state.previews.push(body); expect(body).toEqual({ request });
       const name = state.previewName, status = state.previewError;
       await state.pausePreview;
-      try { await (status ? error(status) : data({ client_name: name })); }
+      try { await (status ? error(status) : data({ client_name: name, ...(state.previewHost ? { client_host: state.previewHost } : {}) })); }
       finally { state.previewResponses++; }
       return;
     }
@@ -97,7 +98,8 @@ async function synthetic(page: Page, origin: string, signedIn = true) {
       if (state.readError) return error(state.readError);
       if (boundAccount && boundAccount !== state.account.id) return error(403, "capability_invalid");
       boundAccount = state.account.id;
-      return data({ username: state.account.username, client_name: client, redirect_host: callbackHost, access_options: state.options,
+      return data({ username: state.account.username, client_name: state.clientName, redirect_host: callbackHost, access_options: state.options,
+        ...(state.clientHost === undefined ? {} : { client_host: state.clientHost }),
         ...(state.permissionVersion === undefined ? {} : { permission_version: state.permissionVersion }),
         ...(state.allowMedia === undefined ? {} : { allow_media: state.allowMedia }) });
     }
@@ -756,3 +758,63 @@ for (const allowMedia of [undefined, true]) {
     await expect(section).toBeFocused();
   });
 }
+
+const appHost = "workbook.example.test", appName = "Example workbook";
+for (const width of [1280, 320]) {
+  test(`an unreviewed application is known by its hostname in consent at ${width}px`, async ({ page, baseURL }) => {
+    const state = await synthetic(page, baseURL!); state.clientHost = appHost; state.clientName = appName;
+    await page.setViewportSize({ width, height: 900 }); await entry(page);
+    const card = page.locator(".consent-card"), host = card.locator(".consent-host");
+    await expect(host).toHaveText(appHost);
+    await expect(card).toContainText(`${appHost} wants access to your collection.`);
+    await expect(card).toContainText(`Meguri has not reviewed this application. Continue only if you trust ${appHost} and started this connection there.`);
+    // The name is a labeled claim of its own, never part of Meguri's sentences.
+    await expect(card.locator("dl > div").filter({ has: page.getByText("Name it gives itself", { exact: true }) }).locator("dd")).toHaveText(appName);
+    // The hostname is the largest text of the card.
+    const size = (selector: string) => card.locator(selector).first().evaluate(node => parseFloat(getComputedStyle(node).fontSize));
+    for (const other of ["h1", "bdi", ".consent-warning", ".consent-details dd", ".consent-option"]) expect(await size(".consent-host")).toBeGreaterThan(await size(other));
+    await audit(page, `unreviewed-consent-${width}`);
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(state.decisions).toEqual([]);
+  });
+}
+
+test("an unreviewed application without a usable name shows only its hostname", async ({ page, baseURL }) => {
+  const state = await synthetic(page, baseURL!); state.clientHost = appHost; state.clientName = appHost;
+  await entry(page);
+  await expect(page.locator(".consent-host")).toHaveText(appHost);
+  await expect(page.locator(".consent-card")).not.toContainText("gives itself");
+});
+
+for (const clientHost of [null, "", 7]) {
+  test(`a malformed client hostname ${JSON.stringify(clientHost)} cannot offer a decision`, async ({ page, baseURL }) => {
+    const state = await synthetic(page, baseURL!); state.clientHost = clientHost;
+    await entry(page);
+    await expect(page.getByRole("alert")).toContainText("No decision was sent");
+    await expect(page.getByRole("button", { name: /^(Allow|Deny)$/ })).toHaveCount(0);
+    expect(state.decisions).toEqual([]);
+  });
+}
+
+test("signed-out sign-in names an unreviewed application by its hostname", async ({ page, baseURL }) => {
+  const state = await synthetic(page, baseURL!, false); state.previewName = appName; state.previewHost = appHost;
+  await entry(page);
+  await expect(page.getByText(`Continue connecting ${appHost} to Meguri.`)).toBeVisible();
+  await expect(page.getByText(appName)).toHaveCount(0);
+});
+
+test("Connection lists and revokes an unreviewed application by its hostname", async ({ page, baseURL }) => {
+  const state = await synthetic(page, baseURL!); state.grants = [{ ...firstGrant, client_name: appName, client_host: appHost }, secondGrant];
+  await page.goto("/connection");
+  const section = page.getByRole("region", { name: "MCP connections", exact: true });
+  const row = section.getByRole("listitem", { name: `Connection ${appHost}`, exact: true });
+  await expect(row.getByRole("heading", { name: appHost, exact: true })).toBeVisible();
+  await expect(row).toContainText(`Name it gives itself: ${appName}`);
+  await audit(page, "connection-unreviewed");
+  await row.getByRole("button", { name: `Revoke ${appHost}`, exact: true }).click();
+  await row.getByRole("button", { name: `Confirm revoke ${appHost}`, exact: true }).click();
+  await expect(section.getByRole("status").filter({ hasText: `Revoked ${appHost}.` })).toBeVisible();
+  await expect(row).toHaveCount(0);
+  expect(state.revocations).toEqual([firstGrant.id]);
+});

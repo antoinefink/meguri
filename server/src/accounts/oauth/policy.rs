@@ -8,7 +8,7 @@ pub(crate) const MANAGE: &str = "collection:read collection:write collection:man
 pub(crate) const BOTH: &str = "collection:read collection:write";
 
 /// Reviewed published identities from M2. All support public-client code and
-/// rotating refresh grants with no client secret. Strings never cause a fetch.
+/// rotating refresh grants with no client secret. They are never fetched.
 #[derive(Clone, Copy)]
 pub(crate) struct Client {
     pub id: &'static str,
@@ -16,7 +16,7 @@ pub(crate) struct Client {
     pub name: &'static str,
     pub direct_files: bool,
 }
-const CLIENTS: &[Client] = &[
+pub(crate) const CLIENTS: &[Client] = &[
     Client { id: "https://chatgpt.com/oauth/client.json", redirect: "https://chatgpt.com/connector_platform_oauth_redirect", name: "ChatGPT", direct_files:true },
     Client { id: "https://claude.ai/oauth/mcp-oauth-client-metadata", redirect: "https://claude.ai/api/mcp/auth_callback", name: "Claude", direct_files:false },
 ];
@@ -191,6 +191,11 @@ fn is_false(value: &bool) -> bool { !*value }
 pub(crate) struct Authorization {
     pub client: String,
     pub redirect: String,
+    /// Shown name of a client bound by its own document (M19). Absent for
+    /// built-in and operator clients, whose records are looked up instead.
+    #[cfg(meguri_native_server)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_name: Option<String>,
     pub resource: String,
     pub write: bool,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -221,7 +226,10 @@ impl Authorization {
         let challenge_value = required(p,"code_challenge")?;
         challenge(challenge_value)?;
         let (write, manage) = permissions(p.get("scope").map_or(READ, String::as_str))?;
-        Ok(Self { client:id.into(), redirect:redirect.into(), resource:resource(origin,required(p,"resource")?)?,
+        Ok(Self { client:id.into(), redirect:redirect.into(),
+            #[cfg(meguri_native_server)]
+            document_name: None,
+            resource:resource(origin,required(p,"resource")?)?,
             write, manage,
             #[cfg(meguri_native_server)]
             media_offered: write && manage,

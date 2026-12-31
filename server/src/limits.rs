@@ -94,6 +94,7 @@ impl HashPool {
 enum Key {
     Ip(IpAddr),
     UploadIp(IpAddr),
+    DocumentIp(IpAddr),
     Name([u8; 32]),
     Capability([u8; 32]),
     Account([u8; 32]),
@@ -107,10 +108,11 @@ impl Key {
             Self::UploadIp(_) => 3,
             // Never shared with keys an anonymous request can create.
             Self::Account(_) => 4,
+            Self::DocumentIp(_) => 5,
         }
     }
 }
-fn client_key(ip: IpAddr) -> IpAddr {
+pub(crate) fn client_key(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
             Some(ip) => IpAddr::V4(ip),
@@ -124,7 +126,7 @@ fn client_key(ip: IpAddr) -> IpAddr {
     }
 }
 pub struct Attempts {
-    entries: Mutex<[HashMap<Key, VecDeque<Instant>>; 5]>,
+    entries: Mutex<[HashMap<Key, VecDeque<Instant>>; 6]>,
 }
 impl Default for Attempts {
     fn default() -> Self {
@@ -136,6 +138,10 @@ impl Default for Attempts {
 impl Attempts {
     pub(crate) fn client(&self, ip: IpAddr) -> Result<()> {
         self.charge_keys([(Key::Ip(client_key(ip)), 20)], Instant::now())
+    }
+    /// Requests that make the server fetch a client document (M19).
+    pub(crate) fn client_document(&self, ip: IpAddr) -> Result<()> {
+        self.charge_keys([(Key::DocumentIp(client_key(ip)), 20)], Instant::now())
     }
     pub(crate) fn username_only(&self, name: &str) -> Result<()> {
         self.charge_keys([(Key::Name(crypto::digest(name.as_bytes())), 10)], Instant::now())
@@ -373,10 +379,11 @@ mod tests {
                 2 => Key::Capability(digest),
                 3 => Key::UploadIp(IpAddr::V4(n.into())),
                 4 => Key::Account(digest),
+                5 => Key::DocumentIp(IpAddr::V4(n.into())),
                 _ => unreachable!(),
             }
         };
-        for pool in 0..5 {
+        for pool in 0..6 {
             let a = Attempts::default();
             {
                 let mut entries = a.entries.lock().unwrap();
@@ -385,7 +392,7 @@ mod tests {
             // Existing entries still admit attempts in a full pool.
             a.charge_keys([(key(pool,0),10)],now).unwrap();
             let before = a.entries.lock().unwrap().clone();
-            assert_eq!(a.charge_keys([(key((pool+1)%5,20_000),10),(key(pool,20_000),10)],now).unwrap_err().retry_after,Some(300));
+            assert_eq!(a.charge_keys([(key((pool+1)%6,20_000),10),(key(pool,20_000),10)],now).unwrap_err().retry_after,Some(300));
             assert!(*a.entries.lock().unwrap() == before);
         }
         let a = Attempts::default();

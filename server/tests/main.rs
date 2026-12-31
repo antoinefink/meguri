@@ -27,6 +27,8 @@ pub mod backups;
 pub mod backup_round_trip;
 #[path = "browse.rs"]
 pub mod browse;
+#[path = "client_documents.rs"]
+pub mod client_documents;
 #[path = "codecs.rs"]
 pub mod codecs;
 #[path = "deletion.rs"]

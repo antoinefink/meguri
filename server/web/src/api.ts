@@ -14,10 +14,11 @@ export type AppCode = { code: string; expires_at: string };
 export type ApiKeyAccess = "read" | "read_write";
 export type ApiKey = { id: string; name: string; access: ApiKeyAccess; created_at: string; last_used_at: string | null };
 export type MCPAccess = "read" | "read_write" | "manage";
-export type MCPGrant = { id: string; client_name: string; access: MCPAccess; created_at: string; permission_version?: number; allow_media?: boolean };
+// client_host: nobody reviewed this client; its name is only its own claim (M19).
+export type MCPGrant = { id: string; client_name: string; client_host?: string; access: MCPAccess; created_at: string; permission_version?: number; allow_media?: boolean };
 export type MCPGrants = { account_id: string; grants: MCPGrant[] };
 export type MCPRevocation = { account_id: string };
-export type MCPAuthorization = { username: string; client_name: string; redirect_host: string; access_options: MCPAccess[]; permission_version?: number };
+export type MCPAuthorization = { username: string; client_name: string; client_host?: string; redirect_host: string; access_options: MCPAccess[]; permission_version?: number };
 export const accessLabel: Record<MCPAccess, string> = { read: "Read", read_write: "Read + Write", manage: "Read + Write" };
 export const mcpDescriptions = {
   read: "View notes, cards, decks, note types, review history and stats. Download your full collection database. Receive synced images and audio for card previews, including files named directly in drafts.",

@@ -8,8 +8,10 @@ import { ApiKeys } from "./api-keys";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, CopyValue, Outcome } from "./ui";
 import type { OutcomeValue } from "./ui";
 
+// An unreviewed client is known by its hostname, never by the name it chose.
+const grantTitle = (grant: MCPGrant) => grant.client_host ?? grant.client_name;
 function GrantRow({ grant, pending, revoke }: { grant: MCPGrant; pending: boolean; revoke: () => Promise<void> }) {
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState(false), title = grantTitle(grant);
   const previewMedia = grant.permission_version === 2 || (grant.permission_version === undefined && grant.access === "manage" && grant.allow_media === true);
   const description = grant.permission_version === 2 && grant.access !== "manage"
     ? grant.access === "read_write"
@@ -22,17 +24,17 @@ function GrantRow({ grant, pending, revoke }: { grant: MCPGrant; pending: boolea
     else if (restoreFocus.current) { trigger.current?.focus(); restoreFocus.current = false; }
   }, [confirm]);
   function close() { if (!pending) { restoreFocus.current = true; setConfirm(false); } }
-  return <li className="grant-row" aria-label={`Connection ${grant.client_name}`}>
-    <div className="grant-info"><h3>{grant.client_name}</h3><p><strong>{accessLabel[grant.access]}</strong></p>
+  return <li className="grant-row" aria-label={`Connection ${title}`}>
+    <div className="grant-info"><h3>{title}</h3>{grant.client_host && grant.client_name !== grant.client_host && <p>Name it gives itself: <bdi>{grant.client_name}</bdi></p>}<p><strong>{accessLabel[grant.access]}</strong></p>
       <p>{description}</p>
       {(grant.permission_version === undefined || grant.access === "read_write") && <p>{previewMedia ? "Includes synced images and audio for saved and draft previews, including files named directly in drafts." : "Previews are text-only."}</p>}
       <p>Created <time dateTime={grant.created_at}>{new Date(grant.created_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</time></p>
     </div>
-    <Button ref={trigger} data-grant-action variant="outline" aria-disabled={pending || confirm} onClick={() => { if (!pending && !confirm) setConfirm(true); }}>Revoke<span className="sr-only"> {grant.client_name}</span></Button>
-    {confirm && <section className="confirmation" aria-label={`Confirm revoking ${grant.client_name}`} onKeyDown={event => { if (event.key === "Escape") close(); }}>
-      <h3>Revoke {grant.client_name}?</h3><p>This removes this connection’s {accessLabel[grant.access]} permission. {previewMedia && "This also removes access to synced images and audio for saved and draft previews. "}The client will need your permission to connect again.</p>
+    <Button ref={trigger} data-grant-action variant="outline" aria-disabled={pending || confirm} onClick={() => { if (!pending && !confirm) setConfirm(true); }}>Revoke<span className="sr-only"> {title}</span></Button>
+    {confirm && <section className="confirmation" aria-label={`Confirm revoking ${title}`} onKeyDown={event => { if (event.key === "Escape") close(); }}>
+      <h3>Revoke {title}?</h3><p>This removes this connection’s {accessLabel[grant.access]} permission. {previewMedia && "This also removes access to synced images and audio for saved and draft previews. "}The client will need your permission to connect again.</p>
       <div className="actions"><Button ref={cancel} variant="outline" aria-disabled={pending} onClick={close}>Cancel</Button>
-        <Button variant="destructive" aria-disabled={pending} onClick={() => { if (!pending) void revoke(); }}>{pending ? "Revoking…" : `Confirm revoke ${grant.client_name}`}</Button></div>
+        <Button variant="destructive" aria-disabled={pending} onClick={() => { if (!pending) void revoke(); }}>{pending ? "Revoking…" : `Confirm revoke ${title}`}</Button></div>
     </section>}
   </li>;
 }
@@ -114,6 +116,7 @@ export function Connection({ me, support, apiKeys, sessionLoss, refreshIdentity 
       if (result?.account_id !== me.id) { accountMismatch(); return; }
       if (!Array.isArray(result.grants) || result.grants.some(grant => !grant
         || !["read", "read_write", "manage"].includes(grant.access)
+        || (grant.client_host !== undefined && (typeof grant.client_host !== "string" || !grant.client_host))
         || (grant.permission_version !== undefined && grant.permission_version !== 2)
         || (grant.permission_version === 2 && grant.access === "manage"))) throw new ApiError("invalid_response");
       setGrants(result.grants);
@@ -131,7 +134,7 @@ export function Connection({ me, support, apiKeys, sessionLoss, refreshIdentity 
   async function revoke(grant: MCPGrant) {
     if (busy.current) return;
     const requestAccount = me.id;
-    busy.current = true; setPending(true); setOutcome({ text: `Revoking ${grant.client_name}…` });
+    busy.current = true; setPending(true); setOutcome({ text: `Revoking ${grantTitle(grant)}…` });
     try {
       const result = await api<MCPRevocation>(`/api/me/mcp-grants/${encodeURIComponent(grant.id)}/revoke`, {});
       // A different rendered account has already unmounted this screen.
@@ -139,7 +142,7 @@ export function Connection({ me, support, apiKeys, sessionLoss, refreshIdentity 
       if (result?.account_id !== requestAccount) { accountMismatch(); return; }
       focusIndex.current = Math.max(0, grants?.findIndex(item => item.id === grant.id) ?? 0);
       setGrants(current => current?.filter(item => item.id !== grant.id) ?? null);
-      setOutcome({ text: `Revoked ${grant.client_name}.` });
+      setOutcome({ text: `Revoked ${grantTitle(grant)}.` });
     } catch (caught) {
       if (!alive.current) return;
       const error = asError(caught);

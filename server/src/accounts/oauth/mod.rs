@@ -3,12 +3,14 @@
 mod policy;
 mod tokens;
 mod clients;
+pub(crate) mod documents;
 pub(crate) mod keys;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod pruning_tests;
-pub(crate) use policy::{Authorization, READ, granted_scopes, callback, client, direct_file_client, form, required, resource, scopes};
+pub(crate) use documents::builtin_host;
+pub(crate) use policy::{Authorization, CLIENTS, READ, granted_scopes, callback, client, direct_file_client, form, required, resource, scopes};
 use super::*;
 use crate::mcp_transport::Access;
 use rusqlite::TransactionBehavior;
@@ -61,11 +63,18 @@ fn room(c: &Connection, table: &'static str, limit: i64, additional: i64) -> Res
     Ok(())
 }
 #[derive(Serialize)]
-pub(crate) struct ConsentPreview { client_name: String }
+pub(crate) struct ConsentPreview {
+    client_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_host: Option<String>,
+}
 #[derive(Serialize)]
 pub(crate) struct Consent {
     username: String,
     client_name: String,
+    /// Present only for a client that nobody reviewed; its name is its own claim.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_host: Option<String>,
     redirect_host: String,
     access_options: Vec<&'static str>,
     permission_version: u8,
@@ -102,6 +111,8 @@ fn permission_version<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std:
 pub(crate) struct GrantSummary {
     id: String,
     client_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_host: Option<String>,
     access: &'static str,
     created_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -144,14 +155,15 @@ impl Service {
                 params![hash.as_slice(),now()], |r| r.get(0))
                 .optional()?.ok_or(Error::new("capability_invalid"))?;
             let request: Authorization = serde_json::from_str(&json).map_err(|_| Error::new("storage_unavailable"))?;
-            let identity = clients::stored_client(&tx, &request.client).map_err(|_| Error::new("capability_invalid"))?;
-            if identity.redirect != request.redirect { return Err(Error::new("capability_invalid")); }
-            Ok(ConsentPreview { client_name: identity.name })
+            let (identity, client_host) = clients::requested(&tx, &request).map_err(|_| Error::new("capability_invalid"))?;
+            Ok(ConsentPreview { client_name: identity.name, client_host })
         }).await
     }
     pub(crate) async fn oauth_begin(&self, request: Authorization) -> Result<String> {
-        let identity = self.oauth_client(&request.client)?;
-        if identity.redirect != request.redirect { return Err(Error::new("invalid_request")); }
+        // A document was accepted for exactly this client and callback.
+        if request.document_name.is_none() && self.oauth_client(&request.client)?.redirect != request.redirect {
+            return Err(Error::new("invalid_request"));
+        }
         let handle = crypto::random_token()?;
         let hash = crypto::bearer(&handle)?;
         let json = serde_json::to_string(&request).map_err(|_| Error::new("internal_error"))?;
@@ -175,8 +187,8 @@ impl Service {
             tx.execute("UPDATE oauth_pending SET session=?2,account_id=?3,generation=?4 WHERE hash=?1 AND session IS NULL AND expires_at>?5",
                 params![hash.as_slice(),authority.hash.as_slice(),account.identity.id,account.generation,now()])?;
             let request = pending(&tx,&hash,&authority)?;
-            let client = clients::stored_client(&tx, &request.client)?;
-            let result = Consent { username:account.identity.username,client_name:client.name,
+            let (client, client_host) = clients::requested(&tx, &request)?;
+            let result = Consent { username:account.identity.username,client_name:client.name,client_host,
                 redirect_host:url::Url::parse(&client.redirect).expect("reviewed URI").host_str().expect("reviewed host").into(),
                 access_options:policy::access_options(request.write,false),
                 permission_version:2 };
@@ -242,13 +254,17 @@ impl Service {
             let tx = c.transaction()?;
             admission(&tx)?;
             let account = check_browser(&tx,&authority,"authentication_failed")?;
-            let mut q = tx.prepare("SELECT id,client,write_scope,created_at,EXISTS(SELECT 1 FROM oauth_management m WHERE m.grant_id=oauth_grants.id),EXISTS(SELECT 1 FROM oauth_preview_media p JOIN oauth_management m ON m.grant_id=p.grant_id WHERE p.grant_id=oauth_grants.id),EXISTS(SELECT 1 FROM oauth_permissions_v2 v WHERE v.grant_id=oauth_grants.id) FROM oauth_grants WHERE account_id=?1 AND generation=?2 AND revoked=0 AND expires_at>?3 ORDER BY created_at,id")?;
+            let mut q = tx.prepare("SELECT id,client,write_scope,created_at,EXISTS(SELECT 1 FROM oauth_management m WHERE m.grant_id=oauth_grants.id),EXISTS(SELECT 1 FROM oauth_preview_media p JOIN oauth_management m ON m.grant_id=p.grant_id WHERE p.grant_id=oauth_grants.id),EXISTS(SELECT 1 FROM oauth_permissions_v2 v WHERE v.grant_id=oauth_grants.id),(SELECT name FROM oauth_client_documents d WHERE d.grant_id=oauth_grants.id) FROM oauth_grants WHERE account_id=?1 AND generation=?2 AND revoked=0 AND expires_at>?3 ORDER BY created_at,id")?;
             let mut rows = q.query(params![account.identity.id,account.generation,now()])?;
             let mut grants = Vec::new();
             while let Some(row) = rows.next()? {
                 let client_id: String = row.get(1)?;
                 let permissions_v2: bool = row.get(6)?;
-                grants.push(GrantSummary { id:row.get(0)?,client_name:clients::stored_client(&tx, &client_id)?.name,
+                let (client_name, client_host) = match row.get::<_,Option<String>>(7)? {
+                    Some(name) => (name, Some(documents::client_host(&client_id)?)),
+                    None => (clients::stored_client(&tx, &client_id)?.name, None),
+                };
+                grants.push(GrantSummary { id:row.get(0)?,client_name,client_host,
                     access:policy::access_label(row.get(2)?,!permissions_v2 && row.get(4)?),created_at:timestamp(row.get(3)?)?,
                     permission_version:permissions_v2.then_some(2),
                     allow_media:!permissions_v2 && row.get::<_,bool>(2)? && row.get(5)? });
@@ -431,9 +447,9 @@ pub(crate) fn validate(c: &Connection) -> Result<()> {
         while let Some(row) = rows.next()? {
             let json: String = row.get(0)?;
             let request: Authorization = serde_json::from_str(&json).map_err(|_| bad())?;
-            let identity = clients::stored_client(c, &request.client).map_err(|_| bad())?;
+            clients::requested(c, &request).map_err(|_| bad())?;
             let url = url::Url::parse(&request.resource).map_err(|_| bad())?;
-            if identity.redirect != request.redirect || resource(&url.origin().ascii_serialization(),&request.resource).is_err()
+            if resource(&url.origin().ascii_serialization(),&request.resource).is_err()
                 || (request.permissions_v2 && (table == "oauth_pending" || request.manage || request.media_offered || request.allow_media))
                 || (request.manage && !request.write)
                 || (request.media_offered && !request.manage)
@@ -461,6 +477,12 @@ pub(crate) fn validate(c: &Connection) -> Result<()> {
             }
         }
     }
+    // Absent before the additive startup upgrade.
+    let documents: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='oauth_client_documents')",[],|r|r.get(0))?;
+    let mut document = documents.then(|| c.prepare("SELECT redirect,name FROM oauth_client_documents WHERE grant_id=?1")).transpose()?;
+    if documents && c.prepare("SELECT 1 FROM oauth_client_documents d LEFT JOIN oauth_grants g ON g.id=d.grant_id WHERE g.id IS NULL")?.exists([])? {
+        return Err(bad());
+    }
     let mut q = c.prepare("SELECT id,client,resource FROM oauth_grants")?;
     let mut rows = q.query([])?;
     while let Some(row) = rows.next()? {
@@ -468,7 +490,15 @@ pub(crate) fn validate(c: &Connection) -> Result<()> {
         let identity: String = row.get(1)?;
         let target: String = row.get(2)?;
         let url = url::Url::parse(&target).map_err(|_| bad())?;
-        if crypto::bearer(&id).is_err() || clients::stored_client(c, &identity).is_err()
+        let own: Option<(String,String)> = match &mut document {
+            Some(q) => q.query_row([&id],|r| Ok((r.get(0)?,r.get(1)?))).optional()?,
+            None => None,
+        };
+        let known = match own {
+            Some((redirect,name)) => documents::bound(&identity,&redirect,&name).is_ok(),
+            None => clients::stored_client(c,&identity).is_ok(),
+        };
+        if crypto::bearer(&id).is_err() || !known
             || resource(&url.origin().ascii_serialization(),&target).is_err() { return Err(bad()); }
     }
     if c.prepare("SELECT 1 FROM oauth_grants g JOIN accounts a ON a.id=g.account_id WHERE g.generation>a.generation OR (g.revoked=0 AND (g.generation<>a.generation OR a.enabled<>1 OR a.provisioning_state<>'ready'))")?.exists([])? {
