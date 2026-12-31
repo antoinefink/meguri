@@ -21,7 +21,7 @@ A key works until one of these ends it:
 - an administrator disables the account, which ends its keys for good, or deletes it;
 - an operator restores a safety point offline (M12), which ends every credential of that account.
 
-A grant of the MCP (M3) is the other credential of this interface. It keeps its own rules: consent, 15-minute access tokens, rotating refresh, expiry after 30 days without use, and an end at a password change, revocation or removal of its client.
+A grant of the MCP (M3) is the other credential of this interface. It keeps its own rules: consent, 15-minute access tokens, rotating refresh, expiry after 30 days without use, and an end at a password change, revocation or removal of its client. Any application can ask for one (M19).
 
 A key has no expiry. **A key is separate from sign-in.** Changing, setting, removing or resetting the password, adding or removing a passkey, signing out, signing out everywhere, local administrator recovery and restarting the server all keep it. So do a collection reset, a backup restore from the browser and a full collection replacement; the key then acts on the new collection. Some of these events still end work in progress. A change, removal or reset of the password, signing out everywhere, administrator recovery, a collection reset, a backup restore and a full replacement make earlier cursors, revisions, previews, download tickets and prepared uploads stale, and a restart ends cursors, revisions, tickets and prepared uploads and can make a preview stale. They answer `conflict`, `invalid_input` or an unavailable credential, as in M3, and the application starts that step again. Setting a first password, adding or removing a passkey and signing out of one browser end nothing.
 
