@@ -212,7 +212,7 @@ Bind native W10 version 2 consent to the code and grant. Preserve it across exch
 
 Native `get_capabilities` reports effective booleans `modes.management` and `modes.preview_media` for the calling grant. These two modes combine runtime and grant support. The Worker omits both. If a limited legacy writer requests management, keep the M2 insufficient-scope challenge and both current scopes. Tell the client to reconnect and choose Read + Write in the challenge description and in hosted tool-level denial text. Refresh alone cannot change access. A client that sees no additional scope to request must start a fresh authorization to expand access.
 
-Treat every MCP call as unattended. Preview media access never authorizes general media operations or package media. Keep graded review, general media management and backup management unavailable without separate authorization. Preserve M8 attachment access. Mandatory internal safety capture grants no access to backup contents.
+Treat every MCP call as unattended. Preview media access never authorizes general media operations or package media. Keep general media management and backup management unavailable without separate authorization. Graded reviews need ordinary write access and no separate approval (M18, native server only). Preserve M8 attachment access. Mandatory internal safety capture grants no access to backup contents.
 
 An operator may register additional clients under M2's reviewed exact identity and callback policy. Reject collisions with built-in identities, wildcard callbacks and registrations from MCP arguments. Retiring a client or rotating its callback invalidates pending requests, codes, grants and derived handles before new work. Retain historical records for recovery without reviving authority after restart, restore or re-registration.
 
@@ -290,10 +290,11 @@ All mutations below use M12. Each mode exposes its own required inputs and repor
 
 ## M14. Media, study and transfers
 
-Require management access for these tools and M12 for their changes. Native Read + Write includes structured note import. M10 still withholds graded review, general and package media, and backup management. Omit unimplemented modes. Use M8–M9 style bounded, expiring, grant-bound transfers for file bytes. Never expose a general download endpoint, reusable account secret or remote fetch primitive.
+Require management access for these tools and M12 for their changes. Native Read + Write includes structured note import. M10 still withholds general and package media, and backup management. Omit unimplemented modes. Use M8–M9 style bounded, expiring, grant-bound transfers for file bytes. Never expose a general download endpoint, reusable account secret or remote fetch primitive.
 
 - `list_media`, `get_media`, `manage_media` page inventory and references, retrieve one asset, store or replace staged bytes, check missing or unused files and remove unreferenced assets under `media/media-files` and `media/media-journal`. Recheck references at deletion. `edit_image_occlusion` creates or edits masks and generated cards per `render/image-occlusion-format`.
-- Keep `review_session` and review consent disabled under M10. If separately authorized, reuse the scheduling and publication service in `servers/meguri-sync-web#W14` with M3 grant authority and M12 receipts. A browser session never grants MCP access. The tool starts a graded or practice session, advances, reveals, answers, undoes the last eligible answer or ends. Bind the session to grant and publication. Check the exact current card and scheduling revision with every grade. Follow `sched/review-session` and `sched/answering` with one durable answer per request. Practice leaves scheduling, history and collection stamps untouched.
+- An application that shows cards itself records its graded answers with `submit_reviews` (M18). It needs no session.
+- Keep `review_session` and review consent disabled. If separately authorized, reuse the scheduling and publication service in `servers/meguri-sync-web#W14` with M3 grant authority and M12 receipts. A browser session never grants MCP access. The tool starts a graded or practice session, advances, reveals, answers, undoes the last eligible answer or ends. Bind the session to grant and publication. Check the exact current card and scheduling revision with every grade. Follow `sched/review-session` and `sched/answering` with one durable answer per request. Practice leaves scheduling, history and collection stamps untouched.
 - `import_notes` accepts structured rows or bounded CSV with explicit field mappings and duplicate policy. `import_deck` and `export_deck` follow `package/apkg-import` and `package/apkg-export` with explicit media and scheduling choices. Validate package limits before publishing.
 - `manage_backups` lists or creates separate M12 account safety points. Do not expose restore over MCP. W11 continues to restore L9 points only.
 
@@ -326,3 +327,54 @@ Effective 2026-12-24, on the native server. The owner wants to review what agent
 - At log level `info` or `debug`, write one `mcp_tool_call` line for each call of a published tool from a verified bearer, including calls refused for their arguments or scope. It holds the client ID, a connection tag, the published tool name, the fixed outcome and reason, elapsed milliseconds and any purpose. Write one `mcp_feedback` line for each feedback entry with the same client and tag, the category, tool, message and whether it was stored. The tag is a short digest of the grant ID keyed by a random value that lasts as long as the process. It groups the calls of one connection, not of one conversation, and identifies neither account nor grant. At `off`, write neither. A caller without a valid bearer never adds text to the log.
 - Log each text as one quoted JSON string on one line. Turn control and line-separating characters into spaces, remove direction-changing and other invisible characters except the joiners and variation selectors that scripts and emoji need, cut a purpose at 500 characters and a message at 4,000, and replace unbroken runs of 40 or more letters, digits, `-` and `_` with `[redacted]`. Apply the same replacement to the stored message. This hides the server's own secrets and handles. It cannot recognize a secret split across lines, a password, note content or personal data, so both descriptions ask agents to leave those out.
 - Mention both in the server instructions returned by discovery and initialize. Do not add reminders to tool results.
+
+## M18. Submitted reviews
+
+Antoine, 2026-12-31. `submit_reviews` records answers that a person gave in another application. Native server only: the Worker does not publish it. It requires `collection:write`, like `create_note`, and no management approval. It saves at once, without a preview, plan or `undo_operation` entry.
+
+**Input.** `minutes_west` as in [W14](meguri-sync-web.md#w14-online-study), −1439 to 1439, and `reviews`, 1 to 100 objects with exactly these members:
+
+| Member | Value |
+|---|---|
+| `review_id` | Chosen by the application, unique per review and account: 1 to 128 printable ASCII characters without spaces |
+| `card_id` | As in M4 |
+| `rating` | `again`, `hard`, `good` or `easy` |
+| `answered_at_ms` | When the person answered, in Unix milliseconds, an integer from 0 to 2^53 − 1 |
+| `taken_ms` | How long the answer took, an integer from 0 to 2^53 − 1 |
+
+An argument outside these rules refuses the whole request with `invalid_input`. Otherwise each review succeeds or fails alone, in the order given: a later review sees the effects of the earlier ones.
+
+**Result.** `results` has one object per submitted review, in the same order, with `review_id` and `status`:
+
+| `status` | Meaning | Saved |
+|---|---|---|
+| `accepted` | The answer is recorded | now |
+| `already_recorded` | This `review_id` was recorded before with the same content | before |
+| `conflict` | This `review_id` was recorded before with another card, rating, time or duration | no |
+| `not_found` | No such card | no |
+| `filtered_deck` | The card is in a filtered deck | no |
+| `suspended` | The card is suspended and stays so | no |
+| `unsupported_preset` | The scheduler refuses the card's preset (`sched/fsrs-transitions` T13), or a preset's Easy Days while the load balancer is on | no |
+| `unsupported_card` | The stored card, deck or note cannot be scheduled or recorded safely, for example a card without its home deck | no |
+
+The first match in this order decides: `already_recorded` or `conflict`, `not_found`, `filtered_deck`, `suspended`, then the last two. `accepted` and `already_recorded` also carry the outcome of the recorded answer:
+
+| Member | Value |
+|---|---|
+| `due_at_ms` | When the card is next due, in Unix milliseconds. For a day interval, the start of that study day |
+| `interval` | `{value,unit}` with unit `seconds` or `days`, as in `get_card_history` |
+| `stability` | FSRS stability in days |
+| `leech` | Whether this answer made the card a leech (again) |
+| `suspended` | Whether the leech action suspended the card |
+
+`already_recorded` returns the first outcome, not the card's present state. Only recorded answers are remembered, so a refused review can be sent again with the same `review_id`, for example after the card is unsuspended.
+
+**Which cards.** Any other card can be reviewed, due or not, buried or not, without a study session or a head-of-queue check. As in Grade Now (`sched/manual-ops` M7), a buried card becomes active and counts in neither daily count. Unlike Grade Now, a suspended card is refused, and the answer keeps its time and duration. A deck in the collection without FSRS is never scheduled: while the collection's FSRS setting is off or missing, the call fails with `unsupported_collection` and writes nothing.
+
+**Scheduling.** The effects are those of an accepted W14 answer: the card with its FSRS state, one review-log row, the daily counts of its deck and the parents, sibling burying, leech tag and suspension, day maintenance (`sched/day-clock` D8) and C7 stamps, which deliver the change to devices incrementally. Compute the study day, the next states and the due time at the moment the server handles the request, with one load-balancer cache for the call (`sched/load-balancer` W8, W10). The effective answer time is `answered_at_ms`, moved into the range from the card's newest review-log row or stored last review to that moment. A card without either starts at its creation time, its ID. The effective time gives the review-log ID and the card's stored last review; it never moves the due time. Cap `taken_ms` at the preset's maximum answer time. Repeated answers to one card in a call are therefore scheduled as if given at the same moment.
+
+**Repeats.** Remember each recorded `review_id` of an account for at least 30 days, on the server and outside the collection: digests of the ID and content, and the outcome. The receipt survives restarts, key and grant changes, a full replacement, a restore and a data reset, so a device that uploads the collection again after one of them cannot make a repeat count twice. Deleting the account removes it. Commit receipts with the recovery of W14.4: a durable intent before the collection commit, exact reconciliation after an uncertain one, and no other write or repeat before that. Concurrent repeats wait for each other. `minutes_west` and `purpose` are not part of the content. An account holds at most 100,000 receipts. A call that could exceed that fails with `review_capacity` and saves nothing.
+
+One call can commit in several transactions. A failure of the whole call after dispatch, other than `busy`, leaves open which reviews were saved: send the same request again. `busy` as in M4 means that nothing was saved.
+
+**Open study.** An open W14 session of the account stays usable. Its next request reads the changed collection: an answer to a card that changed returns `changed` or `not_current` with a new head, and undo stops before a changed card.
