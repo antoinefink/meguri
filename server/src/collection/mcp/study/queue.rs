@@ -6,6 +6,7 @@ mod effects;
 mod overview;
 mod projection;
 mod states;
+pub(super) mod submitted;
 
 use crate::{Error, Result};
 use meguri_model::{

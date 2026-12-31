@@ -42,6 +42,7 @@ fn every_tool_publishes_purpose_and_no_tool_sees_it() {
         ("download_notes", json!({"format":"jsonl","fields":["Front"]})),
         ("download_collection", json!({})),
         ("send_feedback", json!({"message":"generated"})),
+        ("submit_reviews", json!({"minutes_west":0,"reviews":[{"review_id":"generated","card_id":"1","rating":"good","answered_at_ms":1,"taken_ms":1}]})),
     ] {
         let plain = format!("{:?}", call(name, arguments.clone()).unwrap_or_else(|e| panic!("{name}: {e}")));
         let mut with = arguments.clone();

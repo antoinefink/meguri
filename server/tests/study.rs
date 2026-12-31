@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: MIT
 //! W14 against real HTTP, credentials, collection files, receipt files and sync.
 #![cfg(feature="test-hooks")]
-mod support;
+use crate::support;
 use support::*;
 use meguri_sync_server::collection::schema;
 use meguri_model::proto::{ProtoBlob,deck::{DeckCommon,DeckKind,DeckKindMessage,NormalDeck},deck_config::DeckConfigMessage,notetype::{NotetypeConfig,FieldConfig,TemplateConfig}};
 use rusqlite::params;
 use serde_json::{Value,json};
 use std::{path::PathBuf,os::unix::fs::PermissionsExt};
-fn path(h:&Harness,id:&str)->PathBuf {
+pub(crate) fn path(h:&Harness,id:&str)->PathBuf {
     let dir=h.path().join("state/accounts").join(id);
     let pointer=std::fs::read_to_string(dir.join("current-collection")).unwrap();
     let generation=pointer.lines().find_map(|s|s.strip_prefix("generation=")).unwrap();
     dir.join("generations").join(generation).join("collection.anki2")
 }
-fn seed(h:&Harness,id:&str) {
+pub(crate) fn seed(h:&Harness,id:&str) {
     let mut c=schema::open(&path(h,id),true).unwrap();let tx=c.transaction().unwrap();
     let mut normal=NormalDeck::default();normal.config_id=1;
     tx.execute("INSERT INTO decks VALUES(1,'Generated deck',0,0,?1,?2)",params![ProtoBlob::new(DeckCommon::default()).to_bytes().into_owned(),ProtoBlob::new(DeckKindMessage::new(DeckKind::Normal(normal))).to_bytes().into_owned()]).unwrap();
@@ -31,25 +31,25 @@ fn seed(h:&Harness,id:&str) {
     for (key,value) in [("creationOffset","0"),("rollover","4"),("nextPos","103")] {tx.execute("INSERT INTO config VALUES(?1,0,0,?2)",params![key,value.as_bytes()]).unwrap();}
     tx.commit().unwrap();
 }
-async fn request(h:&Harness,cookie:&str,id:&str,name:&str,body:Value)->reqwest::Response {
+pub(crate) async fn request(h:&Harness,cookie:&str,id:&str,name:&str,body:Value)->reqwest::Response {
     h.client.post(format!("{}/api/me/study/{name}",h.base)).header("origin",ORIGIN).header("cookie",cookie).header("X-Meguri-Expected-Account",id).json(&body).send().await.unwrap()
 }
-async fn data(h:&Harness,cookie:&str,id:&str,name:&str,body:Value)->Value {
+pub(crate) async fn data(h:&Harness,cookie:&str,id:&str,name:&str,body:Value)->Value {
     let r=request(h,cookie,id,name,body).await;let status=r.status();
     assert_eq!(r.headers()["cache-control"],"no-store");assert_eq!(r.headers()["connection"],"close");
     let v=r.json::<Value>().await.unwrap();assert_eq!(status,200,"{v}");v["data"].clone()
 }
 async fn error(r:reqwest::Response,status:u16,code:&str) {assert_eq!(r.status(),status);assert_eq!(r.json::<Value>().await.unwrap()["error"]["code"],code);}
-async fn generation(h:&Harness,cookie:&str,id:&str)->Value {
+pub(crate) async fn generation(h:&Harness,cookie:&str,id:&str)->Value {
     data(h,cookie,id,"overview",json!({"minutes_west":-60})).await["generation"].clone()
 }
-async fn start(h:&Harness,cookie:&str,id:&str)->Value {
+pub(crate) async fn start(h:&Harness,cookie:&str,id:&str)->Value {
     let overview=data(h,cookie,id,"overview",json!({"minutes_west":-60})).await;
     assert!(overview["server_now"].is_i64());
     assert_eq!(data(h,cookie,id,"prepare",json!({"generation":overview["generation"]})).await,Value::Null);
     data(h,cookie,id,"start",json!({"generation":overview["generation"],"scope":{"deck_id":"1"},"minutes_west":-60})).await
 }
-fn answer(started:&Value,id:&str)->Value {
+pub(crate) fn answer(started:&Value,id:&str)->Value {
     let card=&started["head"]["cards"][0];
     json!({"session_id":started["session_id"],"minutes_west":-60,"answer_id":id,"card_id":card["card_id"],"state_token":card["state_token"],"render_key":card["render_key"],"rating":"good","answered_at":started["head"]["server_now"],"taken_milliseconds":3000})
 }

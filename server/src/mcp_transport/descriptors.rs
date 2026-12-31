@@ -51,6 +51,8 @@ pub fn access(name: &str) -> Option<Access> {
     if matches!(name,"download_notes"|"send_feedback") {return Some(Access::Read);}
     #[cfg(meguri_native_server)]
     if name=="store_media" {return Some(Access::Manage);}
+    #[cfg(meguri_native_server)]
+    if name=="submit_reviews" {return Some(Access::Write);}
     match name {
         "download_collection" | "search_notes" | "list_decks_and_note_types" => Some(Access::Read),
         "create_note" | "edit_note" | "prepare_media_upload" => Some(Access::Write),
@@ -192,6 +194,18 @@ fn build_descriptors() -> Vec<Value> {
             "category":{"type":"string","enum":super::inputs::FEEDBACK_CATEGORIES,"default":"other"},
             "tool":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z_]{1,64}$","description":"The tool this is about, if any."}
         }),&["message"]),Access::Read);
+        let mut reviews=descriptor("submit_reviews", "Record answers a person already gave to cards in another application: at most 100, applied in the order given and saved at once, with no preview or undo. Never invent a rating, and never use this to change a schedule. Each answer changes the card's schedule like an answer in Meguri: interval, memory state, history, daily counts, siblings and leeches. Any card can be answered, due or not, except suspended cards and cards in filtered decks. Every review succeeds or fails alone; read its status. accepted and already_recorded carry due_at_ms, interval, stability, leech and suspended. Choose one review_id per answer and repeat it when sending again: a repeat within 30 days is not counted twice. After an uncertain failure, send the same request again.", object(json!({
+            "minutes_west":{"type":"integer","minimum":-1439,"maximum":1439,"description":"The person's offset from UTC in minutes, positive west of it (Berlin in winter: -60). It selects the study day."},
+            "reviews":{"type":"array","minItems":1,"maxItems":super::inputs::MAX_REVIEWS,"items":object(json!({
+                "review_id":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[!-~]+$","description":"Your own unique ID of this answer, such as a UUID."},
+                "card_id":id(),
+                "rating":{"type":"string","enum":["again","hard","good","easy"]},
+                "answered_at_ms":{"type":"integer","minimum":0,"maximum":super::inputs::MAX_MILLIS,"description":"When the person answered, in Unix milliseconds. Moved between the card's last review and now if outside."},
+                "taken_ms":{"type":"integer","minimum":0,"maximum":super::inputs::MAX_MILLIS,"description":"How long the answer took, capped at the preset's maximum."}
+            }),&["review_id","card_id","rating","answered_at_ms","taken_ms"])}
+        }),&["minutes_west","reviews"]),Access::Write);
+        reviews["annotations"]["idempotentHint"]=json!(true);
+        tools.push(reviews);
         // Any grant may send it, but it saves something on the server.
         feedback["annotations"]["readOnlyHint"]=json!(false);
         feedback["annotations"]["idempotentHint"]=json!(false);

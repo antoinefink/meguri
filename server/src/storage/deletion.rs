@@ -75,6 +75,8 @@ pub(crate) fn insert(c: &Connection, job: &Pending) -> Result<()> {
 /// No metadata writer or global directory-pin lock spans recursive cleanup.
 /// Caller retains the account publication barrier for this entire operation.
 pub(crate) fn finish(root: &DataRoot, job: &Pending) -> Result<()> {
+    // First, because the purge below also reclaims the deleted bytes.
+    crate::collection::mcp::study::recovery::purge_reviews(&root.state().join("study.sqlite"),&job.id)?;
     crate::collection::mcp::management::journal::purge_account(&root.state().join("mcp-operations.sqlite"),&job.id)?;
     super::feedback::purge_account(&super::feedback::path(root), &job.id)?;
     root.remove_account_directory(&job.id, job.binding)?;

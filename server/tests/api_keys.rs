@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! API keys over real HTTP, metadata and collections (meguri-sync-api).
-mod support;
+use crate::support;
 use serde_json::{Value, json};
 use support::*;
 
@@ -11,7 +11,7 @@ async fn data(response: reqwest::Response, status: u16) -> Value {
     response.json::<Value>().await.unwrap()["data"].clone()
 }
 /// The key itself and its ID.
-async fn create(h: &Harness, cookie: &str, name: &str, access: &str) -> (String, String) {
+pub(crate) async fn create(h: &Harness, cookie: &str, name: &str, access: &str) -> (String, String) {
     let made = data(h.post(KEYS, json!({"name":name,"access":access}), Some(cookie)).await, 201).await;
     assert_eq!(made["details"]["name"], name);
     assert_eq!(made["details"]["access"], access);
@@ -21,16 +21,16 @@ async fn list(h: &Harness, cookie: &str) -> Vec<Value> {
     data(h.get(KEYS, Some(cookie)).await, 200).await["keys"].as_array().unwrap().clone()
 }
 /// As another application calls it: no cookie and no Origin.
-async fn call(h: &Harness, key: &str, tool: &str, arguments: Value) -> (u16, Value) {
+pub(crate) async fn call(h: &Harness, key: &str, tool: &str, arguments: Value) -> (u16, Value) {
     let response = h.client.post(format!("{}/api/v1/{tool}", h.base)).bearer_auth(key).json(&arguments).send().await.unwrap();
     (response.status().as_u16(), response.json().await.unwrap())
 }
-async fn ok(h: &Harness, key: &str, tool: &str, arguments: Value) -> Value {
+pub(crate) async fn ok(h: &Harness, key: &str, tool: &str, arguments: Value) -> Value {
     let (status, value) = call(h, key, tool, arguments).await;
     assert_eq!(status, 200, "{tool}: {value}");
     value
 }
-async fn fails(h: &Harness, key: &str, tool: &str, arguments: Value, status: u16, code: &str) {
+pub(crate) async fn fails(h: &Harness, key: &str, tool: &str, arguments: Value, status: u16, code: &str) {
     let (got, value) = call(h, key, tool, arguments).await;
     assert_eq!((got, value["error"]["code"].as_str().unwrap()), (status, code), "{tool}: {value}");
 }

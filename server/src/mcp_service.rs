@@ -10,6 +10,7 @@ mod feedback;
 pub(crate) mod attachments;
 mod management;
 mod preview_media;
+mod reviews;
 mod scan;
 #[cfg(test)]
 #[path = "../tests/support/attachment_formats.rs"]
@@ -102,6 +103,14 @@ impl McpService {
     async fn execute_scoped<T: Send + 'static>(&self, original: oauth::Authority, write: bool, manage: bool, pinned: Option<attachments::Pinned>,
         operation: impl FnOnce(&Backend, &Path, &CollectionAuthority) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        self.execute_prepared(original, write, manage, pinned, |_, _| Ok(()), operation).await
+    }
+    /// `prepare` runs under the publication, before the fence against
+    /// unresolved work of other writers.
+    async fn execute_prepared<T: Send + 'static>(&self, original: oauth::Authority, write: bool, manage: bool, pinned: Option<attachments::Pinned>,
+        prepare: impl FnOnce(&DataRoot, &oauth::Authority) -> Result<()> + Send + 'static,
+        operation: impl FnOnce(&Backend, &Path, &CollectionAuthority) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         // OAuth owns account resolution and barrier identity. Do not manufacture
         // a NativeAuthority or use a tool's note/deck IDs to select storage.
         let barrier = self.service.mcp_publication_barrier(&original).await
@@ -143,6 +152,7 @@ impl McpService {
                 #[cfg(any(test, feature = "test-hooks"))]
                 probe,
             };
+            prepare(&authority.held.root, &authority.original)?;
             if write && !manage {
                 mcp::management::journal::check_account(&authority.held.root.state().join("mcp-operations.sqlite"),authority.original.account_id())?;
             }

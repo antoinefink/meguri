@@ -88,6 +88,8 @@ impl Journal {
              CREATE INDEX IF NOT EXISTS study_pending ON study_receipts(account,pending);
              CREATE INDEX IF NOT EXISTS study_expiry ON study_receipts(created) WHERE pending=0;
              CREATE INDEX IF NOT EXISTS study_account_id ON study_receipts(account,id);
+             CREATE TABLE IF NOT EXISTS review_receipts(account TEXT NOT NULL,id BLOB NOT NULL,content BLOB NOT NULL,created INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(account,id)) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS review_expiry ON review_receipts(created);
              CREATE TABLE IF NOT EXISTS study_receipt_totals(
                  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                  count INTEGER NOT NULL CHECK(count>=0),
@@ -249,9 +251,98 @@ impl Journal {
         id: &str,
         outcome: &Value,
     ) -> Result<()> {
+        if let Some(reviews) = outcome[REVIEWS].as_array() {
+            return self.keep_reviews(account, generation, id, reviews);
+        }
         self.0.execute("UPDATE study_receipts SET pending=0,body=?4 WHERE account=?1 AND generation=?2 AND id=?3",params![account,generation,id,serde_json::to_string(outcome).map_err(|_|unavailable())?])?;
         Ok(())
     }
+    /// M18. The intent of a batch turns into one lasting receipt per review.
+    fn keep_reviews(
+        &self,
+        account: &str,
+        generation: &str,
+        id: &str,
+        reviews: &[Value],
+    ) -> Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        for review in reviews {
+            let review: SavedReview =
+                serde_json::from_value(review.clone()).map_err(|_| unavailable())?;
+            tx.execute(
+                "INSERT INTO review_receipts VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    account,
+                    review.id.as_slice(),
+                    review.content.as_slice(),
+                    review.at,
+                    review.outcome.to_string()
+                ],
+            )?;
+        }
+        tx.execute(
+            "DELETE FROM study_receipts WHERE account=?1 AND generation=?2 AND id=?3",
+            params![account, generation, id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+    /// The content digest and first outcome of a recorded review.
+    pub fn review(&self, account: &str, id: &[u8; 32]) -> Result<Option<(Vec<u8>, Value)>> {
+        let row: Option<(Vec<u8>, String)> = self
+            .0
+            .query_row(
+                "SELECT content,body FROM review_receipts WHERE account=?1 AND id=?2",
+                params![account, id.as_slice()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(content, body)| {
+            Ok((
+                content,
+                serde_json::from_str(&body).map_err(|_| unavailable())?,
+            ))
+        })
+        .transpose()
+    }
+    /// Expire old receipts, then refuse a batch that could not be remembered.
+    pub fn admit_reviews(&self, account: &str, now: i64, reviews: usize) -> Result<()> {
+        self.0.execute(
+            "DELETE FROM review_receipts WHERE created<?1",
+            [now - REVIEW_MILLIS],
+        )?;
+        let held: i64 = self.0.query_row(
+            "SELECT count(*) FROM review_receipts WHERE account=?1",
+            [account],
+            |r| r.get(0),
+        )?;
+        if held + reviews as i64 > REVIEW_LIMIT {
+            return Err(Error::new("review_capacity"));
+        }
+        Ok(())
+    }
+}
+/// The member that marks an intent as a batch of submitted reviews.
+pub(crate) const REVIEWS: &str = "submitted_reviews";
+const REVIEW_MILLIS: i64 = 30 * 86_400_000;
+const REVIEW_LIMIT: i64 = 100_000;
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct SavedReview {
+    pub id: [u8; 32],
+    pub content: [u8; 32],
+    pub at: i64,
+    pub outcome: Value,
+}
+/// Account deletion only: these receipts outlive a data reset and a restore.
+/// Deletion can resume before `startup` has upgraded an older file.
+pub(crate) fn purge_reviews(path: &Path, account: &str) -> Result<()> {
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    Journal::initialize(path)?
+        .0
+        .execute("DELETE FROM review_receipts WHERE account=?1", [account])?;
+    Ok(())
 }
 /// One fail-fast checkpoint per background sweep, outside publication and all
 /// request paths. Contending readers/writers defer truncation to a later sweep.
@@ -364,6 +455,7 @@ fn recover(
     old: &str,
 ) -> Result<()> {
     if crate::accounts::read_account(metadata, account)?.is_none() {
+        purge_reviews(&root.state().join("study.sqlite"), account)?;
         return purge(&root.state().join("study.sqlite"), account);
     }
     let epoch = crate::storage::reset::admitted_epoch(metadata, account)?;

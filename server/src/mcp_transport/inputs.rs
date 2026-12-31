@@ -152,6 +152,50 @@ impl SendFeedback {
     }
 }
 #[cfg(meguri_native_server)]
+pub(super) const MAX_REVIEWS: usize = 100;
+/// 2^53 - 1: every JSON client can hold it exactly.
+#[cfg(meguri_native_server)]
+pub(super) const MAX_MILLIS: u64 = (1 << 53) - 1;
+#[cfg(meguri_native_server)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubmitReviews {
+    pub minutes_west: i32,
+    pub reviews: Vec<SubmittedReview>,
+}
+#[cfg(meguri_native_server)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubmittedReview {
+    pub review_id: String,
+    pub card_id: String,
+    pub rating: String,
+    pub answered_at_ms: u64,
+    pub taken_ms: u64,
+}
+#[cfg(meguri_native_server)]
+impl SubmitReviews {
+    /// The backend's form, or None outside the published schema.
+    pub(crate) fn checked(&self) -> Option<crate::collection::mcp::study::submit::Submission> {
+        use crate::collection::mcp::study::submit::{Review, Submission};
+        use meguri_sched::answer::Rating;
+        if !(-1439..=1439).contains(&self.minutes_west) || !(1..=MAX_REVIEWS).contains(&self.reviews.len()) { return None; }
+        let reviews = self.reviews.iter().map(|r| {
+            let valid = (1..=128).contains(&r.review_id.len()) && r.review_id.bytes().all(|b| b.is_ascii_graphic())
+                && id(&r.card_id) && r.answered_at_ms <= MAX_MILLIS && r.taken_ms <= MAX_MILLIS;
+            valid.then_some(Review {
+                review_id: r.review_id.clone(), card: r.card_id.parse().ok()?,
+                rating: match r.rating.as_str() {
+                    "again" => Rating::Again, "hard" => Rating::Hard, "good" => Rating::Good, "easy" => Rating::Easy,
+                    _ => return None,
+                },
+                answered_at: r.answered_at_ms as i64, taken: r.taken_ms,
+            })
+        }).collect::<Option<Vec<_>>>()?;
+        Some(Submission { minutes_west: self.minutes_west, reviews })
+    }
+}
+#[cfg(meguri_native_server)]
 pub(super) fn canonical_upload_id(id:&str)->bool {
     id.len()==43 && id.bytes().all(|b|b.is_ascii_alphanumeric() || b"_-".contains(&b))
         && b"AEIMQUYcgkosw048".contains(&id.as_bytes()[42]) && crate::crypto::bearer(id).is_ok()
@@ -199,6 +243,8 @@ pub enum ToolCall {
     DownloadNotes(Value),
     #[cfg(meguri_native_server)]
     SendFeedback(SendFeedback),
+    #[cfg(meguri_native_server)]
+    SubmitReviews(SubmitReviews),
 }
 impl ToolCall {
     pub(super) fn busy_access(&self)->Access {
@@ -215,7 +261,7 @@ impl ToolCall {
             #[cfg(meguri_native_server)]
             Self::DownloadNotes(_) | Self::SendFeedback(_) => Access::Read,
             #[cfg(meguri_native_server)]
-            Self::PrepareMediaUploads(_) => Access::Write,
+            Self::PrepareMediaUploads(_) | Self::SubmitReviews(_) => Access::Write,
             #[cfg(meguri_native_server)]
             Self::StoreMedia(_) => Access::Manage,
             Self::Read { .. } | Self::DownloadCollection | Self::SearchNotes(_) | Self::ListDecksAndNoteTypes(_) => Access::Read,
@@ -330,6 +376,12 @@ pub fn parse(name: &str, arguments: Map<String, Value>) -> Result<ToolCall, Vali
             let v: SendFeedback = serde_json::from_value(value).map_err(|_|V::Arguments)?;
             if !v.valid() { return Err(V::Arguments); }
             ToolCall::SendFeedback(v)
+        }
+        #[cfg(meguri_native_server)]
+        "submit_reviews" => {
+            let v: SubmitReviews = serde_json::from_value(value).map_err(|_|V::Arguments)?;
+            if v.checked().is_none() { return Err(V::Arguments); }
+            ToolCall::SubmitReviews(v)
         }
         #[cfg(not(meguri_native_server))]
         "prepare_media_upload" if value.as_object().is_some_and(|v|v.is_empty()) => ToolCall::PrepareMediaUpload,
