@@ -485,17 +485,77 @@ A limited legacy writer receiving `insufficient_scope` must reconnect and
 choose **Read + Write** to use management tools. The Worker stays unversioned,
 rejects new `collection:manage` requests and uses staged uploads only.
 
+### Connect an application with OAuth
+
+Any application can ask a user of the native server for access to `/mcp` and `/api/v1`.
+It needs no registration and no client secret. For a single script or application of your
+own, an [API key](#connect-another-application-with-an-api-key) is simpler.
+
+The application's client ID is the HTTPS address of a small public JSON file that it
+serves itself, a [Client ID Metadata Document](https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-03.html):
+
+```json
+{"client_id":"https://reader.example.test/oauth/client.json",
+ "client_name":"Example Reader",
+ "redirect_uris":["https://reader.example.test/oauth/callback"],
+ "token_endpoint_auth_methods_supported":["none"],
+ "grant_types":["authorization_code","refresh_token"],"response_types":["code"]}
+```
+
+- `client_id` is exactly the address of the file, and the callback of the request is
+  exactly one of `redirect_uris`. The singular `token_endpoint_auth_method` with the value
+  `none` works too.
+- The callback has the same origin as the client ID. Custom schemes and `localhost` do
+  not work.
+- Both addresses are canonical ASCII HTTPS URLs with a DNS name and a path, without a
+  port, user info, query, fragment or percent escape.
+- The file is served on port 443 with status 200, as `application/json` or
+  `application/…+json`, uncompressed, without a redirect, within 5 seconds and at most
+  5,120 bytes. Its host must have only public addresses: an application that your DNS
+  resolves to a private address from this server cannot connect this way.
+- `client_name` must not resemble the name of Claude, ChatGPT, Meguri or a client that you
+  configured. It is up to 64 characters of plain words, with spaces and the marks
+  `- _ & + ' ( )`. Any other name is replaced with the hostname.
+
+The token requests come from the application's server: `/oauth/token` refuses requests
+from another website's pages.
+
+The application opens `/oauth/authorize` in the user's browser with S256 PKCE. `scope` is
+`collection:read` for Read or `collection:read collection:write` for Read + Write, and
+`resource` is this server's origin followed by `/mcp`. It exchanges the code at
+`/oauth/token` with the same `resource`. It has no client secret. Access tokens last 15
+minutes. Each refresh returns a new refresh token and ends the old one; presenting an old
+one again ends the connection. A connection ends after 30 days without a refresh, so an
+application in use stays connected.
+`/.well-known/oauth-authorization-server` lists the addresses.
+
+The server reads the file when a connection starts, at most 20 times in five minutes per
+client address, and does not cache it. The connection keeps the callback and name of that
+moment; exchanging and refreshing tokens never read it again. The consent page shows the
+application's hostname first and says that Meguri has not reviewed it. Users see and
+revoke these connections on the Connection page.
+
+Set `MEGURI_SYNC_MCP_UNKNOWN_CLIENTS=off` for the `serve` command to allow only the
+built-in clients and the ones you configure below. The server then reads no such file, and
+a start with this setting deletes the connections of all other applications for good. The
+default is `on`; any other value is refused. `server/compose.yaml` passes the variable on
+when it is set. The Worker allows only the built-in clients.
+
+**Before a downgrade** to a release without this feature, start the current release once
+with `MEGURI_SYNC_MCP_UNKNOWN_CLIENTS=off`. The older release refuses to start while such
+connections or their requests remain.
+
 ### Optional native operator MCP clients
 
-The operator can let applications other than Claude and ChatGPT connect with OAuth. A
-connected application can use `/mcp` and `/api/v1` with the access the user approved.
-Without additional clients, only the two built-in ones can connect. For a single script
-or application of your own, an [API key](#connect-another-application-with-an-api-key)
-is simpler.
+The operator can also register reviewed applications. They connect like Claude and
+ChatGPT: under the name you give them, without the notice on the consent page, and the
+server never contacts them. This is for applications that cannot serve a client ID
+document, that your server can only reach at a private address, or with unknown
+applications turned off.
 
 Set `MEGURI_SYNC_MCP_CLIENTS` for the native `serve` command to inline JSON, not a
 filename or URL. `server/compose.yaml` passes the variable into the container when it is
-set; with `docker run`, add `-e MEGURI_SYNC_MCP_CLIENTS`. Unset it to disable additional
+set; with `docker run`, add `-e MEGURI_SYNC_MCP_CLIENTS`. Unset it to remove these
 clients; an empty value is refused. **Set it at every start**, also after changing a log
 level or recovering an administrator: a start without a client's record ends its
 connections. `sync-server-local` takes it from the current shell and does not store it. Administrative commands ignore it, and the Worker
@@ -508,20 +568,11 @@ export MEGURI_SYNC_MCP_CLIENTS='{"reviewed":true,"clients":[
    "redirect":"https://reader.example.test/oauth/callback","name":"Example Reader"}]}'
 ```
 
-The application opens `/oauth/authorize` in the user's browser with S256 PKCE. `scope` is
-`collection:read` for Read or `collection:read collection:write` for Read + Write, and
-`resource` is this server's origin followed by `/mcp`. It exchanges the code at
-`/oauth/token` with the same `resource`. It has no client secret. Access tokens last 15
-minutes. Each refresh returns a new refresh token and ends the old one; presenting an old
-one again ends the connection. A connection ends after 30 days without a refresh, so an
-application in use stays connected.
-`/.well-known/oauth-authorization-server` lists the addresses.
-
 The JSON object requires exactly `reviewed` (boolean `true`) and `clients` (one
 to eight records). Each record requires exactly three strings: `id` (published
 client ID), `redirect` (one exact callback), and `name` (consent display name).
 Review all three against the client's publisher information before setting
-`reviewed`; the server does no metadata lookup or URL fetch. No additional client
+`reviewed`; the server never looks these clients up. No additional client
 has hosted compatibility credit from the synthetic tests. Validate its negotiated
 MCP revision and real code/refresh flow in a disposable account before rollout.
 Enable only individually reviewed clients, with read consent first.
@@ -541,7 +592,8 @@ name are retained as immutable metadata history, outside collection files; an
 attempt to change either under that ID refuses startup. Callback/name rotation
 requires a fresh client ID and a stopped-service configuration change. To retire
 a client, stop the service, remove its record (or unset the variable), then start
-again. Do not edit the database or prune registration history. History is capped
+again. With unknown applications allowed, a removed client that serves its own document can
+ask users for access again, as an application that nobody reviewed. Do not edit the database or prune registration history. History is capped
 at 256 identities; exhaustion refuses new identities rather than forgetting old
 bindings. Retired history never enables admission.
 

@@ -12,9 +12,23 @@ fn redirect(location: String) -> Result<Response> {
     response.headers_mut().insert("location",location.parse().map_err(|_| Error::new("internal_error"))?);
     Ok(response)
 }
-fn local_error() -> Response {
-    (StatusCode::BAD_REQUEST, [("content-type","text/html; charset=utf-8")],
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Authorization unavailable</title><h1>Authorization unavailable</h1><p>Return to the client and start again.</p></html>").into_response()
+fn local_error() -> Response { local_page(StatusCode::BAD_REQUEST,"Return to the client and start again.") }
+fn local_page(status: StatusCode, message: &'static str) -> Response {
+    (status, [("content-type","text/html; charset=utf-8")],
+        format!("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Authorization unavailable</title><h1>Authorization unavailable</h1><p>{message}</p></html>")).into_response()
+}
+/// An application whose own document gave it no verified callback (M19).
+fn unknown_error(error: Error) -> Response {
+    match error.code {
+        "client_refused" => local_page(StatusCode::BAD_REQUEST,"The application\u{2019}s client ID document does not meet this server\u{2019}s requirements, so Meguri cannot connect it. Its developer can find them in the Meguri Sync server guide."),
+        "client_unavailable" => local_page(StatusCode::SERVICE_UNAVAILABLE,"Meguri could not read the application\u{2019}s client ID document. Return to the application and try again later."),
+        "rate_limited" => {
+            let mut response=local_page(StatusCode::TOO_MANY_REQUESTS,"Too many connection attempts. Wait a few minutes, then return to the application and start again.");
+            response.headers_mut().insert("retry-after",error.retry_after.unwrap_or(300).to_string().parse().expect("integer"));
+            response
+        }
+        _ => local_error(),
+    }
 }
 fn oauth_error(error: Error) -> Response {
     let (status,code) = match error.code {
@@ -64,18 +78,20 @@ pub(super) async fn dispatch(service: &Service, parts: &axum::http::request::Par
             }))),
             "/oauth/authorize" => {
                 let p=match oauth::form(parts.uri.query().unwrap_or("").as_bytes()) {Ok(p)=>p,Err(_)=>return Ok(local_error())};
+                let socket=parts.extensions.get::<ConnectInfo<SocketAddr>>().ok_or(Error::new("internal_error"))?.0;
+                let (ip,_)=effective_peer(&parts.headers,socket,service);
                 // Only this exact reviewed callback can receive an OAuth error.
                 let approved=p.get("client_id").and_then(|id| service.oauth_client(id).ok())
                     .filter(|c| p.get("redirect_uri").is_some_and(|r| r==&c.redirect));
-                let request=match service.oauth_authorization(&p) {
+                let unknown=p.get("client_id").is_some_and(|id| service.oauth_unknown(id));
+                let request=match if unknown {service.oauth_document(&p,ip).await} else {service.oauth_authorization(&p)} {
                     Ok(r)=>r,
+                    Err(e) if unknown=>return Ok(unknown_error(e)),
                     Err(e)=>return match approved {
                         Some(c)=>redirect(oauth::callback(origin,&c.redirect,p.get("state").map(String::as_str),"error",e.code)),
                         None=>Ok(local_error()),
                     },
                 };
-                let socket=parts.extensions.get::<ConnectInfo<SocketAddr>>().ok_or(Error::new("internal_error"))?.0;
-                let (ip,_)=effective_peer(&parts.headers,socket,service);
                 // The digest bucket stores neither state nor the pending handle.
                 if service.attempts.capability(ip,parts.uri.query().unwrap_or("")).is_err() {
                     return redirect(request.callback(origin,"error","temporarily_unavailable"));

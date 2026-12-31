@@ -11,12 +11,21 @@ pub fn expire_media_upload(service: &crate::Service, id: &str) {
     service.mcp_uploads.expire_fixture(id);
 }
 #[derive(Default)]
-pub struct Hooks(Mutex<HashMap<&'static str, Arc<Pause>>>);
+pub struct Hooks(Mutex<HashMap<&'static str, Arc<Pause>>>, Mutex<HashMap<String, crate::egress::Fixture>>);
 pub struct Pause {
     arrived: Semaphore,
     release: Semaphore,
 }
 impl Hooks {
+    /// Serve a host's client documents (M19) from a loopback server. The given
+    /// DNS answers are checked like real ones. Without this, a host has none.
+    pub fn client_documents(&self, host: &str, answers: &[std::net::IpAddr], server: std::net::SocketAddr) {
+        self.1.lock().unwrap().insert(host.into(), crate::egress::Fixture { answers: answers.into(), server });
+    }
+    pub(crate) fn client_document_host(&self, host: &str) -> crate::egress::Fixture {
+        self.1.lock().unwrap().get(host).cloned().unwrap_or(crate::egress::Fixture {
+            answers: Vec::new(), server: std::net::SocketAddr::from(([127, 0, 0, 1], 0)) })
+    }
     pub fn arm(&self, name: &'static str) -> Arc<Pause> {
         let pause = Arc::new(Pause {
             arrived: Semaphore::new(0),

@@ -190,14 +190,14 @@ async fn current_v9_creates_oauth_extensions_with_admission_closed() {
     let stage=fixture.media(&fixture.accounts[0]).join(format!("stage-{}",crypto::random_token().unwrap()));
     private_file(&stage,b"closed admission preserves pending cleanup");
     let c=Connection::open(fixture.database()).unwrap();
-    c.execute_batch("DROP TABLE oauth_preview_media; DROP TABLE oauth_management; DROP TABLE oauth_permissions_v2; UPDATE service_state SET admission_open=0;").unwrap();
+    c.execute_batch("DROP TABLE oauth_preview_media; DROP TABLE oauth_management; DROP TABLE oauth_permissions_v2; DROP TABLE oauth_client_documents; UPDATE service_state SET admission_open=0;").unwrap();
     drop(c);
     for _ in 0..2 {
         let service=Service::open(fixture.root(),config()).await.unwrap();
         assert!(!service.admission_open().await.unwrap());
         assert!(stage.exists(),"closed admission never performs media cleanup");
         let c=Connection::open(fixture.database()).unwrap();
-        for table in ["oauth_management","oauth_preview_media","oauth_permissions_v2"] {
+        for table in ["oauth_management","oauth_preview_media","oauth_permissions_v2","oauth_client_documents"] {
             assert!(c.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1").unwrap().exists([table]).unwrap());
         }
         assert_eq!(c.pragma_query_value::<i64,_>(None,"user_version",|r|r.get(0)).unwrap(),9);

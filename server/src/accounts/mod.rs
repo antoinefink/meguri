@@ -92,6 +92,8 @@ pub struct Service {
     pub config: Config,
     // Separate immutable admission snapshot; public Config is not live policy.
     pub(crate) oauth_clients: Vec<crate::config::OperatorClient>,
+    /// Slots for reading documents of unknown clients; none when turned off.
+    pub(crate) oauth_documents: Option<oauth::documents::Reading>,
     pub temp: TempBudget,
     pub collections: CollectionCapacity,
     pub(crate) browser_ingress: Arc<crate::httpapi::ingress::Ingress>,
@@ -143,6 +145,7 @@ impl Service {
         let service = Arc::new(Self {
             temp: TempBudget::new(config.temp_bytes),
             oauth_clients: config.operator_clients().to_vec(),
+            oauth_documents: config.unknown_clients.then(Default::default),
             config,
             collections: CollectionCapacity::default(),
             browser_ingress: Arc::new(crate::httpapi::ingress::Ingress::default()),

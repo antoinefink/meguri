@@ -350,10 +350,10 @@ async fn another_application_uses_the_api_with_its_oauth_connection_until_it_end
     let c=local_client();
     let h=Harness::new().await;h.setup().await;
     let cookie=h.login("root.admin",PASSWORD).await;
-    // Not registered yet: no application can name itself.
+    // Not registered yet, and it serves no client ID document either (M19).
     let mut p=authorization(&crypto::random_token().unwrap(),true);
     p.insert("client_id".into(),APP.0.into());p.insert("redirect_uri".into(),APP.1.into());
-    assert_eq!(c.get(format!("{}/oauth/authorize?{}",h.base,encoded(&p))).send().await.unwrap().status(),400);
+    assert_eq!(c.get(format!("{}/oauth/authorize?{}",h.base,encoded(&p))).send().await.unwrap().status(),503);
     let h=Harness::reopen_with_config(h.stop().await,configured()).await;
     let (key,_)=crate::api_keys::create(&h,&cookie,"Beside OAuth","read_write").await;
     let read=connect(&h,&c,&cookie,APP,false).await;
