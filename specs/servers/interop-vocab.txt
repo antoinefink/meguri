@@ -773,3 +773,5 @@ filtered_deck
 unsupported_preset
 unsupported_card
 review_capacity
+# servers/meguri-collection-mcp M2 additional OAuth clients.
+MEGURI_SYNC_MCP_CLIENTS

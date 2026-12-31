@@ -7,6 +7,9 @@ services:
     init: true
     environment:
       MEGURI_SYNC_LOG_LEVEL: "${MEGURI_SYNC_LOG_LEVEL-off}"
+      # Without a value here, Compose passes the variable on only if it is set.
+      # Unset means no additional OAuth clients (server/README.md).
+      MEGURI_SYNC_MCP_CLIENTS:
     user: "10001:10001"
     read_only: true
     cap_drop: [ALL]

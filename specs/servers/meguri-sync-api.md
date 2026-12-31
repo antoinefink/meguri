@@ -3,9 +3,9 @@
 Spec: servers/meguri-sync-api
 Requirements: Antoine, 2026-12-28 and 2026-12-31 (`docs/process/standing-decisions.md`, "Meguri Sync API")
 Anki: none
-Scenarios: server/tests/api_keys.rs, server/tests/submit_reviews.rs, server/src/mcp_transport/api_tests.rs, server/web/tests/browser/api-keys.spec.ts
+Scenarios: server/tests/api_keys.rs, server/tests/submit_reviews.rs, server/tests/mcp_oauth.rs, server/src/mcp_transport/api_tests.rs, server/web/tests/browser/api-keys.spec.ts
 
-An application or script connects to the synced collection of one account with an API key. It gets the tools of the [collection MCP](meguri-collection-mcp.md) over plain HTTP. This interface adds no collection behavior of its own. Native server only: the Worker has neither keys nor these routes.
+An application or script connects to the synced collection of one account with an API key, or with an OAuth connection that the account holder approved (Antoine, 2026-12-31). It gets the tools of the [collection MCP](meguri-collection-mcp.md) over plain HTTP. This interface adds no collection behavior of its own. Native server only: the Worker has neither keys nor these routes.
 
 ## P1. Keys
 
@@ -21,7 +21,9 @@ A key works until one of these ends it:
 - an administrator disables the account, which ends its keys for good, or deletes it;
 - an operator restores a safety point offline (M12), which ends every credential of that account.
 
-It has no expiry. **A key is separate from sign-in.** Changing, setting, removing or resetting the password, adding or removing a passkey, signing out, signing out everywhere, local administrator recovery and restarting the server all keep it. So do a collection reset, a backup restore from the browser and a full collection replacement; the key then acts on the new collection. Some of these events still end work in progress. A change, removal or reset of the password, signing out everywhere, administrator recovery, a collection reset, a backup restore and a full replacement make earlier cursors, revisions, previews, download tickets and prepared uploads stale, and a restart ends cursors, revisions, tickets and prepared uploads and can make a preview stale. They answer `conflict`, `invalid_input` or an unavailable credential, as in M3, and the application starts that step again. Setting a first password, adding or removing a passkey and signing out of one browser end nothing.
+A grant of the MCP (M3) is the other credential of this interface. It keeps its own rules: consent, 15-minute access tokens, rotating refresh, expiry after 30 days without use, and an end at a password change, revocation or removal of its client.
+
+A key has no expiry. **A key is separate from sign-in.** Changing, setting, removing or resetting the password, adding or removing a passkey, signing out, signing out everywhere, local administrator recovery and restarting the server all keep it. So do a collection reset, a backup restore from the browser and a full collection replacement; the key then acts on the new collection. Some of these events still end work in progress. A change, removal or reset of the password, signing out everywhere, administrator recovery, a collection reset, a backup restore and a full replacement make earlier cursors, revisions, previews, download tickets and prepared uploads stale, and a restart ends cursors, revisions, tickets and prepared uploads and can make a preview stale. They answer `conflict`, `invalid_input` or an unavailable credential, as in M3, and the application starts that step again. Setting a first password, adding or removing a passkey and signing out of one browser end nothing.
 
 Revocation takes the account's publication barrier like a grant's (M3). When it returns, no write of that key can still commit.
 
@@ -31,11 +33,11 @@ Revocation takes the account's publication barrier like a grant's (M3). When it 
 
 `create_note`, `edit_note`, `store_media` and `submit_reviews` ([M18](meguri-collection-mcp.md#m18-submitted-reviews)) save at once. Management tools keep their two steps: a preview returns `plan_id`, and `apply_changes` commits it (M12). File bytes use the existing `/api/mcp/media-upload` and `/api/mcp/collection-download` with the temporary credentials the tools return.
 
-The key also works as the bearer of `/mcp`, for MCP clients that accept a fixed token. OAuth access tokens belong to `/mcp` and are refused here. A key authorizes neither sync, nor the browser API, nor the management of keys.
+The key also works as the bearer of `/mcp`, for MCP clients that accept a fixed token. An OAuth access token of `/mcp` is accepted here with the same meaning: its canonical resource stays `<origin>/mcp`, version 2 `read` and `read_write` equal the two accesses of a key, and an older limited writer keeps its limits (M10). A bearer of exactly the form of an access token is checked as one; every other bearer is checked as a key. Neither credential authorizes sync, the browser API or the management of keys.
 
 The API is for servers, scripts and native applications. It sends no CORS headers, and refuses a request whose `Origin` is not the server's own, so a key is not usable from another website's pages.
 
-`GET /api/v1/openapi.json` returns an OpenAPI 3.1 description generated from the published tools. It is public and holds nothing about accounts.
+`GET /api/v1/openapi.json` returns an OpenAPI 3.1 description generated from the published tools, with both credentials. It is public and holds nothing about accounts.
 
 ## P3. Responses
 
@@ -46,8 +48,8 @@ Every failure is `{"error":{"code","message",...}}` with the members of the MCP 
 | Status | Codes |
 |---|---|
 | 400 | `invalid_input` |
-| 401 | `invalid_key`, with `WWW-Authenticate: Bearer` |
-| 403 | `read_only_key`, `origin_rejected` |
+| 401 | `invalid_key`, with `WWW-Authenticate: Bearer`; `invalid_token`, with the challenge of M2 |
+| 403 | `read_only_key`, `origin_rejected`; `insufficient_scope`, with the challenge of M2 |
 | 404 | `unknown_tool`, `not_found` |
 | 405 | `method_not_allowed`, with `Allow` |
 | 408, 413, 415 | `request_timeout`, `request_too_large`, `unsupported_content_type` |
@@ -56,7 +58,7 @@ Every failure is `{"error":{"code","message",...}}` with the members of the MCP 
 | 500 | `internal_error` |
 | 503 | `busy` with `Retry-After: 1`, `upload_capacity`, `review_capacity`, `safety_unavailable`, `unavailable` |
 
-A missing, malformed, unknown or revoked key all answer the same `invalid_key`. The key is checked before the body is read. A `busy` write did not commit. `internal_error` after `apply_changes` is uncertain: repeat the same plan and `request_id`, or read the receipt. After `submit_reviews`, send the same request again.
+A missing, malformed, unknown or revoked key all answer the same `invalid_key`. An expired, revoked or unknown access token answers `invalid_token`, and one without the needed access `insufficient_scope`. A key sent without its prefix has the form of an access token and answers `invalid_token`. The credential is checked before the body is read. A `busy` write did not commit. `internal_error` after `apply_changes` is uncertain: repeat the same plan and `request_id`, or read the receipt. After `submit_reviews`, send the same request again.
 
 `submit_reviews` answers 200 when it handled the request, also when it refused some or all of the reviews. Read each `status`.
 
@@ -64,7 +66,7 @@ API and MCP requests share the 12 admission slots, body limit, body deadline and
 
 ## P4. Logs
 
-The rules of M3, M15 and M17 apply. The client label of a key is `api-key`; its connection tag groups the calls of one key. Never log a key, its name or its ID.
+The rules of M3, M15 and M17 apply. The client label of a key is `api-key`, and that of a grant its client ID, as for `/mcp`; the connection tag groups the calls of one key or grant. Never log a key, its name or its ID.
 
 ## P5. Managing keys in the browser
 

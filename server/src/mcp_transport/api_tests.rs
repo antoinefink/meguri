@@ -50,6 +50,9 @@ async fn refusals_have_one_shape_and_reach_no_tool() {
         assert_eq!(refused(json("get_capabilities", bearer), 401, "invalid_key").await["www-authenticate"], "Bearer");
     }
     refused(reqwest::Client::new().post(server.url.replace("/mcp", "/api/v1/get_capabilities")), 401, "invalid_key").await;
+    // An OAuth access token is refused with the challenge its client needs.
+    assert_eq!(refused(json("get_capabilities", "generated-fixture-ended"), 401, "invalid_token").await["www-authenticate"], "Bearer generated end");
+    assert_eq!(refused(json("submit_reviews", "generated-fixture-read"), 403, "insufficient_scope").await["www-authenticate"], "Bearer generated scope");
     refused(json("get_capabilities", "generated-key-unavailable"), 503, "unavailable").await;
     for tool in ["create_note", "apply_changes", "store_media", "delete_notes"] { refused(json(tool, "generated-key-read"), 403, "read_only_key").await; }
     for tool in ["missing_tool", "tools", "search_notes%20"] { refused(json(tool, "generated-key-write"), 404, "unknown_tool").await; }

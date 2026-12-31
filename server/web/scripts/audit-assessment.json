@@ -474,8 +474,8 @@
         "sha256": "596df68cea641777473c82269be5fef8a5bd1163b5a49348e067177b2b7ad074"
       },
       "server/compose.yaml": {
-        "bytes": 1008,
-        "sha256": "303972069cba005453abe7939235e27b5622e986968adb0344836cb0475875d9"
+        "bytes": 1187,
+        "sha256": "f2aca5664f0a1efe1d1f73ee4496205ad94d5755573abf18b3077b5ebdcf58b2"
       },
       "server/src/httpapi/mod.rs": {
         "bytes": 39912,

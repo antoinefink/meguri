@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Application-owned transport seams; protocol metadata never selects authority.
 use super::*;
-use crate::mcp_transport::{self as transport, Access, AuthorizationRequest, BoxFuture,
+use crate::mcp_transport::{self as transport, Access, backend::ApiRefusal, AuthorizationRequest, BoxFuture,
     DispatchFailure, ToolCall, ToolFailure, ToolOutput, AuthorizationDecision};
 use axum::{http::HeaderMap, response::{IntoResponse, Response}};
 use serde_json::json;
@@ -25,22 +25,41 @@ impl McpService {
         transport::authorization_response(
             (challenge.status, [("www-authenticate", challenge.value)]).into_response(), AuthorizationDecision::Challenge)
     }
+    fn api_refusal(&self, key: bool, status: axum::http::StatusCode, authority: Option<&oauth::Authority>, access: Access) -> ApiRefusal {
+        use axum::http::StatusCode;
+        let challenge = |failure| self.service.mcp_challenge(failure, access).value;
+        match status {
+            StatusCode::UNAUTHORIZED if key => ApiRefusal::InvalidKey,
+            StatusCode::FORBIDDEN if key => ApiRefusal::ReadOnlyKey,
+            StatusCode::UNAUTHORIZED => ApiRefusal::InvalidToken(challenge(oauth::BearerFailure::Invalid)),
+            StatusCode::FORBIDDEN => ApiRefusal::InsufficientScope(challenge(if authority.is_some_and(oauth::Authority::can_write)
+                {oauth::BearerFailure::ManagementConsentRequired} else {oauth::BearerFailure::InsufficientScope})),
+            _ => ApiRefusal::Unavailable,
+        }
+    }
 }
 impl transport::Authorizer<oauth::Authority> for McpService {
     fn caller(&self, authority: &oauth::Authority) -> Option<transport::Caller> {
         Some(transport::Caller::new(authority.client_id(), authority.grant_id()))
     }
-    fn authorize_key<'a>(&'a self, headers: &'a HeaderMap, required: Access)
-        -> BoxFuture<'a, std::result::Result<oauth::Authority, transport::backend::KeyRefusal>> {
-        use transport::backend::KeyRefusal;
+    fn authorize_api<'a>(&'a self, headers: &'a HeaderMap, required: Access)
+        -> BoxFuture<'a, std::result::Result<oauth::Authority, ApiRefusal>> {
         Box::pin(async move {
-            let token = bearer(headers).map_err(|_| KeyRefusal::Invalid)?;
-            self.service.api_authority(token, required).await.map_err(|error| match error.code {
-                "invalid_token" => KeyRefusal::Invalid,
-                "insufficient_scope" => KeyRefusal::ReadOnly,
-                _ => KeyRefusal::Unavailable,
-            })
+            let token = bearer(headers).map_err(|_| ApiRefusal::InvalidKey)?;
+            // Only the shape of an access token selects OAuth. Anything else is
+            // a wrong key, as it always was.
+            let key = crypto::bearer(token).is_err();
+            let authority = if key { self.service.api_authority(token, Access::Read).await }
+                else { self.service.mcp_authority(token, Access::Read).await };
+            let authority = authority.map_err(|error| match error.code {
+                "invalid_token" => self.api_refusal(key, axum::http::StatusCode::UNAUTHORIZED, None, required),
+                _ => ApiRefusal::Unavailable,
+            })?;
+            authority.clone().require(required).map_err(|_| self.refuse_api(&authority, axum::http::StatusCode::FORBIDDEN, required))
         })
+    }
+    fn refuse_api(&self, authority: &oauth::Authority, status: axum::http::StatusCode, required: Access) -> ApiRefusal {
+        self.api_refusal(authority.is_key(), status, Some(authority), required)
     }
     fn authorize<'a>(&'a self, request: AuthorizationRequest<'a>)
         -> BoxFuture<'a, std::result::Result<oauth::Authority, Response>> {

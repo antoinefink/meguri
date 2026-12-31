@@ -42,16 +42,19 @@ impl Authorizer<FixtureAuthority> for Fixture {
             Ok(FixtureAuthority(account))
         })
     }
-    fn authorize_key<'a>(&'a self, headers: &'a axum::http::HeaderMap, required: Access)
-        -> BoxFuture<'a, Result<FixtureAuthority, backend::KeyRefusal>> {
+    fn authorize_api<'a>(&'a self, headers: &'a axum::http::HeaderMap, required: Access)
+        -> BoxFuture<'a, Result<FixtureAuthority, backend::ApiRefusal>> {
         Box::pin(async move {
             let write = match headers.get("authorization").and_then(|h| h.to_str().ok()) {
                 Some("Bearer generated-key-write") => true,
                 Some("Bearer generated-key-read") => false,
-                Some("Bearer generated-key-unavailable") => return Err(backend::KeyRefusal::Unavailable),
-                _ => return Err(backend::KeyRefusal::Invalid),
+                Some("Bearer generated-key-unavailable") => return Err(backend::ApiRefusal::Unavailable),
+                Some("Bearer generated-fixture-read") if required == Access::Read => return Ok(FixtureAuthority("a")),
+                Some("Bearer generated-fixture-read") => return Err(backend::ApiRefusal::InsufficientScope("Bearer generated scope".into())),
+                Some("Bearer generated-fixture-ended") => return Err(backend::ApiRefusal::InvalidToken("Bearer generated end".into())),
+                _ => return Err(backend::ApiRefusal::InvalidKey),
             };
-            if required.permits(write, write) { Ok(FixtureAuthority("key")) } else { Err(backend::KeyRefusal::ReadOnly) }
+            if required.permits(write, write) { Ok(FixtureAuthority("key")) } else { Err(backend::ApiRefusal::ReadOnlyKey) }
         })
     }
     #[cfg(meguri_native_server)]

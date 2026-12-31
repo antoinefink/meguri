@@ -245,6 +245,7 @@ curl -X POST "$ORIGIN/api/v1/get_deck_tree" -H "Authorization: Bearer $KEY"
 
 - A key keeps working after a password change, **Sign out everywhere** and a restart, until you revoke it. Previews, cursors and downloads that were in progress may have to be started again. Disabling or deleting the account and an offline safety restore end its keys.
 - A Read key can download the whole collection. Give each application its own key, keep keys out of URLs and web pages, and use the API from servers, scripts or native applications: it sends no CORS headers.
+- Applications that the operator [registered for OAuth](#optional-native-operator-mcp-clients) can send their access token instead of a key. **Read** and **Read + Write** mean the same for both. An expired token, or a key without its `meguri_` prefix, answers 401 `invalid_token`; too little access answers 403 `insufficient_scope`.
 - API and MCP requests share twelve slots. Device sync has priority over both.
 - `recover-admin` keeps API keys too. If someone else may have had access to the account, also revoke its keys.
 - A release without API keys ignores them, and cannot end them when it disables an account or restores a safety point. Revoke keys before a downgrade unless they should work again after the next upgrade.
@@ -486,12 +487,35 @@ rejects new `collection:manage` requests and uses staged uploads only.
 
 ### Optional native operator MCP clients
 
-Additional OAuth clients are disabled by default. The native executable's `serve`
-command accepts `MEGURI_SYNC_MCP_CLIENTS` as inline JSON, not a filename or URL.
-Unset the variable to disable additional clients. Administrative commands ignore
-it. Container/Worker configuration and deployment are not wired to this option;
-the two built-in client records remain fixed. No HTTP or MCP operation registers,
-edits or enables a client. Do not put credentials in this configuration.
+The operator can let applications other than Claude and ChatGPT connect with OAuth. A
+connected application can use `/mcp` and `/api/v1` with the access the user approved.
+Without additional clients, only the two built-in ones can connect. For a single script
+or application of your own, an [API key](#connect-another-application-with-an-api-key)
+is simpler.
+
+Set `MEGURI_SYNC_MCP_CLIENTS` for the native `serve` command to inline JSON, not a
+filename or URL. `server/compose.yaml` passes the variable into the container when it is
+set; with `docker run`, add `-e MEGURI_SYNC_MCP_CLIENTS`. Unset it to disable additional
+clients; an empty value is refused. **Set it at every start**, also after changing a log
+level or recovering an administrator: a start without a client's record ends its
+connections. `sync-server-local` takes it from the current shell and does not store it. Administrative commands ignore it, and the Worker
+does not support it. No HTTP or MCP operation registers, edits or enables a client. Do
+not put credentials in this configuration.
+
+```sh
+export MEGURI_SYNC_MCP_CLIENTS='{"reviewed":true,"clients":[
+  {"id":"https://reader.example.test/oauth/client.json",
+   "redirect":"https://reader.example.test/oauth/callback","name":"Example Reader"}]}'
+```
+
+The application opens `/oauth/authorize` in the user's browser with S256 PKCE. `scope` is
+`collection:read` for Read or `collection:read collection:write` for Read + Write, and
+`resource` is this server's origin followed by `/mcp`. It exchanges the code at
+`/oauth/token` with the same `resource`. It has no client secret. Access tokens last 15
+minutes. Each refresh returns a new refresh token and ends the old one; presenting an old
+one again ends the connection. A connection ends after 30 days without a refresh, so an
+application in use stays connected.
+`/.well-known/oauth-authorization-server` lists the addresses.
 
 The JSON object requires exactly `reviewed` (boolean `true`) and `clients` (one
 to eight records). Each record requires exactly three strings: `id` (published
@@ -521,15 +545,11 @@ again. Do not edit the database or prune registration history. History is capped
 at 256 identities; exhaustion refuses new identities rather than forgetting old
 bindings. Retired history never enables admission.
 
-Every service startup revokes **all additional-client grants**, including when
-the allowlist is unchanged. Before serving, it also removes their pending
-requests and codes. Access/refresh credentials and derived handles cannot regain
-authority after restart, restored metadata or exact re-registration; the user
-must consent again. Historical registrations and revoked grant records remain
-subject to normal credential retention. This intentionally conservative policy
-does not revoke built-in client connections. Restored metadata is validated
-before admission; history cannot override the explicit active configuration.
-Ordinary browser connection listing and revocation support these clients.
+A restart keeps the connections, pending requests and codes of every client whose record
+is unchanged. A client that is no longer in the configuration loses all of them before the
+server accepts requests, for good: registering it again needs new consent. Restored
+metadata is validated before admission and follows the same rule; history cannot override
+the active configuration. An older release ends these connections at its next start. Users see and revoke these connections on the Connection page.
 
 Additional clients are public clients using the existing S256 code and rotating
 refresh flow, exact resource/redirect bindings and explicit consent scopes. They
@@ -675,6 +695,7 @@ restart through the existing lifecycle commands (the volume is retained):
 
 ```sh
 export MEGURI_SYNC_LOG_LEVEL=debug  # or info
+# Also export MEGURI_SYNC_MCP_CLIENTS here if this server has additional OAuth clients.
 tools/mg sync-server-local stop
 tools/mg sync-server-local start
 ```

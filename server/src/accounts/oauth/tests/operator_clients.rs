@@ -170,55 +170,56 @@ async fn operator_requests_require_exact_live_allowlist_and_bindings() {
 }
 
 #[tokio::test]
-async fn operator_restart_restore_retirement_and_reregistration_never_resurrect_authority() {
+async fn operator_restart_keeps_an_unchanged_client_and_removal_ends_it_for_good() {
     let mut f = Fixture::configured(config()).await;
     let verifier = crypto::random_token().unwrap();
     let (_, builtin) = f.tokens(true).await;
     let t = tokens(&f,&verifier).await;
-    let old = f.s.mcp_authority(t["access_token"].as_str().unwrap(),true).await.unwrap();
-    let pending = pending(&f,&verifier).await;
+    let access = t["access_token"].as_str().unwrap();
+    let before = f.s.mcp_authority(access,true).await.unwrap();
     let unused_code = code(&f,&verifier).await;
-    f = restart(f,config()).await.unwrap();
-    assert!(f.s.oauth_consent_preview(&pending).await.is_err());
-    assert!(f.s.oauth_consent_read(f.a.clone(),&pending).await.is_err());
-    assert!(f.s.oauth_consent_decide(f.a.clone(),&pending,"manage").await.is_err());
-    assert!(f.s.oauth_token(operator_exchange(&unused_code,&verifier)).await.is_err());
-    assert!(f.s.mcp_authority(t["access_token"].as_str().unwrap(),false).await.is_err());
-    assert!(f.s.oauth_token(refresh_request(t["refresh_token"].as_str().unwrap())).await.is_err());
-    assert!(f.s.mcp_recheck(old.clone(),true).await.is_err());
-    f.s.metadata.run(move |c| { assert!(check_upload_binding(c,&old).is_err()); Ok(()) }).await.unwrap();
-    assert!(f.s.mcp_authority(builtin["access_token"].as_str().unwrap(),true).await.is_ok());
-    // Simulate older restored authority at the stopped-startup boundary, without
-    // copying any real files or changing the immutable identity history.
-    let restored_request = serde_json::to_string(&authorization(&f.s,&verifier)).unwrap();
-    let pending_hash = crypto::bearer(&pending).unwrap();
-    let code_hash = crypto::bearer(&unused_code).unwrap();
-    let account = f.a.account.clone();
-    f.s.metadata.run(move |c| {
-        c.execute("UPDATE oauth_grants SET revoked=0 WHERE client=?1",[ID])?;
-        c.execute("INSERT INTO oauth_pending(hash,request,expires_at) VALUES(?1,?2,?3)",
-            params![pending_hash.as_slice(),restored_request,now()+PENDING_SECONDS])?;
-        c.execute("INSERT INTO oauth_codes(hash,account_id,generation,request,expires_at) VALUES(?1,?2,?3,?4,?5)",
-            params![code_hash.as_slice(),account.identity.id,account.generation,restored_request,now()+CODE_SECONDS])?;
-        Ok(())
-    }).await.unwrap();
+    let waiting = pending(&f,&verifier).await;
+    // The same registration beside a new client: everything goes on.
+    let second = Config::new(ORIGIN,"127.0.0.1:0".parse().unwrap()).unwrap().with_operator_clients(&json!({"reviewed":true,"clients":[
+        {"id":"https://second.example.test/id","redirect":"https://second.example.test/callback","name":"Second generated client"},
+        {"id":ID,"redirect":CALLBACK,"name":NAME}]}).to_string()).unwrap();
+    f = restart(f,second).await.unwrap();
+    f.s.mcp_recheck(before.clone(),true).await.unwrap();
+    assert!(f.s.mcp_authority(access,Access::Manage).await.is_ok());
+    assert_eq!(f.s.oauth_consent_preview(&waiting).await.unwrap().client_name,NAME);
+    assert!(f.s.oauth_token(operator_exchange(&unused_code,&verifier)).await.is_ok());
+    let refreshed = serde_json::to_value(f.s.oauth_token(refresh_request(t["refresh_token"].as_str().unwrap())).await.unwrap()).unwrap();
+    let (access,refresh) = (refreshed["access_token"].as_str().unwrap(),refreshed["refresh_token"].as_str().unwrap());
+    let unused_code = code(&f,&verifier).await;
+    // Removal ends grants, codes, pending requests and derived handles.
     f = restart(f,Config::new(ORIGIN,"127.0.0.1:0".parse().unwrap()).unwrap()).await.unwrap();
     assert!(f.s.oauth_client(ID).is_err());
-    assert!(f.s.oauth_consent_preview(&pending).await.is_err());
-    assert!(f.s.oauth_consent_read(f.a.clone(),&pending).await.is_err());
-    assert!(f.s.mcp_authority(t["access_token"].as_str().unwrap(),false).await.is_err());
-    assert!(f.s.oauth_token(operator_exchange(&unused_code,&verifier)).await.is_err());
-    assert!(f.s.oauth_token(refresh_request(t["refresh_token"].as_str().unwrap())).await.is_err());
-    // Re-registering the exact identity allows fresh consent only.
+    assert!(f.s.oauth_consent_preview(&waiting).await.is_err());
+    assert!(f.s.oauth_consent_read(f.a.clone(),&waiting).await.is_err());
+    assert!(f.s.mcp_authority(access,false).await.is_err());
+    assert!(f.s.api_authority(access,Access::Read).await.is_err());
+    assert!(f.s.mcp_recheck(before.clone(),true).await.is_err());
+    f.s.metadata.run(move |c| { assert!(check_upload_binding(c,&before).is_err()); Ok(()) }).await.unwrap();
+    assert!(f.s.mcp_authority(builtin["access_token"].as_str().unwrap(),true).await.is_ok());
+    assert!(f.s.oauth_grants(f.a.clone()).await.unwrap().grants.iter().all(|g|g.client_name!=NAME));
+    // Registering the exact identity again allows fresh consent only.
     f = restart(f,config()).await.unwrap();
-    assert!(f.s.mcp_authority(t["access_token"].as_str().unwrap(),false).await.is_err());
+    assert!(f.s.mcp_authority(access,false).await.is_err());
+    assert!(f.s.oauth_token(refresh_request(refresh)).await.is_err());
+    assert!(f.s.oauth_token(operator_exchange(&unused_code,&verifier)).await.is_err());
     let fresh = tokens(&f,&verifier).await;
-    assert!(f.s.mcp_authority(fresh["access_token"].as_str().unwrap(),Access::Manage).await.is_ok());
+    let access = fresh["access_token"].as_str().unwrap();
+    assert!(f.s.mcp_authority(access,Access::Manage).await.is_ok());
     let list = f.s.oauth_grants(f.a.clone()).await.unwrap();
     assert_eq!(list.grants.iter().filter(|g|g.client_name==NAME).count(),1);
+    // A revoked connection stays revoked across a restart, too.
+    let id = list.grants.iter().find(|g|g.client_name==NAME).unwrap().id.clone();
+    f.s.oauth_revoke(f.a.clone(),id).await.unwrap();
+    f = restart(f,config()).await.unwrap();
+    assert!(f.s.mcp_authority(access,false).await.is_err());
+    assert!(f.s.oauth_token(refresh_request(fresh["refresh_token"].as_str().unwrap())).await.is_err());
     f.s.metadata.run(|c| {
-        assert_eq!(c.query_row::<i64,_,_>("SELECT count(*) FROM oauth_operator_clients",[],|r|r.get(0))?,1);
-        assert!(c.query_row::<i64,_,_>("SELECT count(*) FROM oauth_grants WHERE client=?1 AND revoked=1",[ID],|r|r.get(0))? >= 1);
+        assert_eq!(c.query_row::<i64,_,_>("SELECT count(*) FROM oauth_operator_clients",[],|r|r.get(0))?,2);
         validate(c)
     }).await.unwrap();
 }
