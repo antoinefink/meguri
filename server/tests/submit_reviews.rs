@@ -141,6 +141,8 @@ async fn new_learning_due_and_overdue_answers_store_what_web_study_stores() {
     let started = start(&h, &cookie, &web).await;
     let given = study(&h, &cookie, &web, &started,
         &[(NEW, "good"), (NEW_EASY, "easy"), (LEARNING, "hard"), (DUE, "good"), (OVERDUE, "again"), (LEECH, "again")]).await;
+    // The API counts steps from the request, so give the answers a fresh time.
+    let given: Vec<Value> = given.into_iter().map(|mut r| { r["answered_at_ms"] = json!(now()); r }).collect();
     let results = submit(&h, &key, &given).await;
     assert_eq!(statuses(&results), vec!["accepted"; 6]);
     equal(&h, &web, &api, "1");
@@ -198,13 +200,14 @@ async fn an_early_answer_stores_what_web_review_ahead_stores_except_the_filtered
 async fn a_repeat_counts_once_concurrently_after_a_restart_and_in_one_batch() {
     let (h, id, _, key) = single().await;
     let one = review("same", DUE, "good");
-    let (body, other) = (batch(std::slice::from_ref(&one)), batch(std::slice::from_ref(&one)));
-    let (a, b) = tokio::join!(ok(&h, &key, "submit_reviews", body), ok(&h, &key, "submit_reviews", other));
-    let (mut first, mut second) = (a["results"][0].clone(), b["results"][0].clone());
-    if first["status"] == "already_recorded" { std::mem::swap(&mut first, &mut second); }
-    assert_eq!((&first["status"], &second["status"]), (&json!("accepted"), &json!("already_recorded")));
-    second["status"] = json!("accepted");
-    assert_eq!(first, second, "a repeat returns the first outcome");
+    // Eight at once: they queue on the account, and one is recorded.
+    let send = || h.client.post(format!("{}/api/v1/submit_reviews", h.base)).bearer_auth(&key).json(&batch(std::slice::from_ref(&one))).send();
+    let sent: Vec<_> = (0..8).map(|_| tokio::spawn(send())).collect();
+    let mut results = Vec::new();
+    for reply in sent { results.push(reply.await.unwrap().unwrap().json::<Value>().await.unwrap()["results"][0].clone()); }
+    let first = results.iter().find(|r| r["status"] == "accepted").unwrap().clone();
+    assert_eq!(results.iter().filter(|r| r["status"] == "already_recorded").count(), 7, "{results:?}");
+    for mut repeat in results { repeat["status"] = json!("accepted"); assert_eq!(repeat, first, "a repeat returns the first outcome"); }
     // The key is new to the server process and the content is the same.
     let h = Harness::reopen(h.stop().await).await;
     let mut wrong = one.clone();
@@ -315,6 +318,7 @@ async fn buried_cards_count_nowhere_and_times_stay_between_the_last_review_and_n
     c.execute("UPDATE cards SET queue=-3,mod=?1 WHERE id=?2", params![now() / 1000, OVERDUE]).unwrap();
     let counts = |c: &Connection| c.query_row("SELECT common FROM decks WHERE id=1", [], |r| r.get::<_, Vec<u8>>(0))
         .map(|b| ProtoBlob::<meguri_model::proto::deck::DeckCommon>::decode(&b).unwrap().clone()).unwrap();
+    let known = count(&c, &format!("SELECT json_extract(data,'$.lrt') FROM cards WHERE id={LEARNING}")) * 1000;
     let begin = now();
     let timed = |name: &str, card: i64, at: i64, taken: u64| json!({"review_id":name,"card_id":card.to_string(),"rating":"good","answered_at_ms":at,"taken_ms":taken});
     let hour_ago = begin - 3_600_000;
@@ -327,9 +331,9 @@ async fn buried_cards_count_nowhere_and_times_stay_between_the_last_review_and_n
     let last = |card: i64| count(&c, &format!("SELECT json_extract(data,'$.lrt') FROM cards WHERE id={card}"));
     assert_eq!(row(OVERDUE, 0), (hour_ago, 5000));
     assert_eq!(row(DUE, 0), (hour_ago + 1, 60_000), "a taken ID moves by a millisecond; the time is capped");
-    assert_eq!(last(DUE), hour_ago / 1000);
+    assert_eq!(last(DUE), (hour_ago + 1) / 1000);
     let learning = row(LEARNING, 0).0;
-    assert!(learning > begin - 10_000 && learning <= now(), "never before the last review");
+    assert_eq!(learning, known, "never before the last review");
     let early = row(EARLY, 0).0;
     assert!(early >= begin && early <= now(), "never after the request");
     assert!(row(NEW, 1).0 == hour_ago + 3, "the second answer follows the first");
@@ -368,6 +372,29 @@ async fn an_open_web_session_refreshes_and_goes_on() {
     data(&h, &cookie, &id, "undo", json!({"session_id":started["session_id"],"step_id":later["head"]["undo"]["step_id"]})).await;
     assert_eq!(count(&c, "SELECT count(*) FROM revlog"), 2);
     assert_eq!(request(&h, &cookie, &id, "overview", json!({"minutes_west":-60})).await.status(), 200);
+    h.stop().await;
+}
+
+/// Rows that together exceed one recovery intent: day maintenance of a large
+/// backlog, and leeches on huge notes. One note is too large even alone.
+#[tokio::test]
+async fn a_call_larger_than_one_commit_still_saves_every_review_that_fits() {
+    let (h, id, _, key) = single().await;
+    let c = open(&h, &id);
+    c.execute_batch("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<6000)
+        INSERT INTO cards SELECT 100000+i,14,1,0,1,0,2,-2,9000,10,2500,5,0,0,0,0,0,'{\"s\":10,\"d\":5,\"dr\":0.9,\"decay\":0.5}' FROM n;").unwrap();
+    for (n, bytes) in [(1, 150_000), (2, 150_000), (3, 150_000), (4, 450_000)] {
+        c.execute("INSERT INTO notes SELECT 100+?1,'generated-large-'||?1,mid,0,0,'',replace(hex(zeroblob(?2/2)),'0','x'),'x',0,0,'' FROM notes WHERE id=18", params![n, bytes]).unwrap();
+        c.execute("INSERT INTO cards SELECT 200+?1,100+?1,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data FROM cards WHERE id=?2", [n, LEECH]).unwrap();
+    }
+    let sent = [review("1", 201, "again"), review("2", 202, "again"), review("4", 204, "again"), review("3", 203, "again"), review("5", NEW, "good")];
+    let results = submit(&h, &key, &sent).await;
+    assert_eq!(statuses(&results), ["accepted", "accepted", "unsupported_card", "accepted", "accepted"]);
+    assert_eq!(count(&c, "SELECT count(*) FROM cards WHERE id>100000 AND queue=-2"), 0, "the backlog is restored");
+    assert_eq!(count(&c, "SELECT count(*) FROM revlog"), 4);
+    assert_eq!(count(&c, "SELECT count(*) FROM notes WHERE tags LIKE '%leech%'"), 3);
+    assert_eq!(count(&c, "SELECT lapses FROM cards WHERE id=204"), 7);
+    assert_eq!(statuses(&submit(&h, &key, &sent).await), ["already_recorded", "already_recorded", "unsupported_card", "already_recorded", "already_recorded"]);
     h.stop().await;
 }
 
@@ -465,6 +492,7 @@ async fn receipts_outlive_a_data_reset_and_end_with_the_account() {
     assert_eq!(statuses(&submit(&h, &key, &sent).await), ["already_recorded"]);
     receipts.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<99999) INSERT INTO review_receipts SELECT ?1,CAST('generated-'||i AS BLOB),X'00',?2,'{}' FROM n", params![id, now()]).unwrap();
     fails(&h, &key, "submit_reviews", batch(&[review("full", LEARNING, "good")]), 503, "review_capacity").await;
+    assert_eq!(statuses(&submit(&h, &key, &sent).await), ["already_recorded"], "a repeat needs no room");
     assert_eq!(h.post(&format!("/api/admin/accounts/{id}/disable"), json!({}), Some(&admin)).await.status(), 200);
     let deleted = h.post(&format!("/api/admin/accounts/{id}/delete"), json!({}), Some(&admin)).await;
     assert_eq!(deleted.status(), 200, "{}", deleted.text().await.unwrap());

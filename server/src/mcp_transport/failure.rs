@@ -98,7 +98,7 @@ impl ToolFailure {
             #[cfg(meguri_native_server)]
             Self::UploadCapacity => "The staged-upload slot quota is full (2048 per account, 4096 globally). Finish store_media for uploaded batches to release their slots, request smaller batches, or wait ten minutes for outstanding uploads to expire. This is separate from collection busy; notes were not changed.",
             #[cfg(meguri_native_server)]
-            Self::ReviewCapacity => "This account already has as many recorded reviews as the server remembers in 30 days (100,000). None of these reviews were saved. Send them again later.",
+            Self::ReviewCapacity => "This account already has as many recorded reviews as the server remembers in 30 days (100,000). No review of this call was saved. Send the new ones again later.",
             #[cfg(meguri_native_server)]
             Self::AttachmentInvalid => "Use a supported image, audio file or PDF within 8 MiB per file. Note attachments allow 16 MiB per call; store_media uses up to 256 MiB of global staging. SVG is unsupported; convert it to PNG first. Notes were not changed.",
             #[cfg(not(meguri_native_server))]

@@ -21,7 +21,7 @@ export type MCPAuthorization = { username: string; client_name: string; redirect
 export const accessLabel: Record<MCPAccess, string> = { read: "Read", read_write: "Read + Write", manage: "Read + Write" };
 export const mcpDescriptions = {
   read: "View notes, cards, decks, note types, review history and stats. Download your full collection database. Receive synced images and audio for card previews, including files named directly in drafts.",
-  read_write: "Everything in Read, plus add, edit and delete notes, upload images, audio and PDFs, and make bulk changes. Manage decks, note types, templates and scheduling, including deleting decks.",
+  read_write: "Everything in Read, plus add, edit and delete notes, upload images, audio and PDFs, and make bulk changes. Manage decks, note types, templates and scheduling, including deleting decks. Record reviews from other applications.",
 };
 export const legacyMCPDescriptions: Record<MCPAccess, string> = {
   read: "Read notes, cards and review history, see decks and note types, and download the full collection database.",

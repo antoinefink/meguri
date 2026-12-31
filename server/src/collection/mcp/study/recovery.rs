@@ -305,21 +305,35 @@ impl Journal {
         })
         .transpose()
     }
-    /// Expire old receipts, then refuse a batch that could not be remembered.
-    pub fn admit_reviews(&self, account: &str, now: i64, reviews: usize) -> Result<()> {
+    /// Expire old receipts, keep the IDs without one, and refuse a batch that
+    /// could not be remembered. A repeat needs no room.
+    pub fn admit_reviews(
+        &self,
+        account: &str,
+        now: i64,
+        mut ids: std::collections::BTreeSet<[u8; 32]>,
+    ) -> Result<std::collections::BTreeSet<[u8; 32]>> {
         self.0.execute(
             "DELETE FROM review_receipts WHERE created<?1",
             [now - REVIEW_MILLIS],
         )?;
+        let mut known = self
+            .0
+            .prepare("SELECT 1 FROM review_receipts WHERE account=?1 AND id=?2")?;
+        for id in ids.clone() {
+            if known.exists(params![account, id.as_slice()])? {
+                ids.remove(&id);
+            }
+        }
         let held: i64 = self.0.query_row(
             "SELECT count(*) FROM review_receipts WHERE account=?1",
             [account],
             |r| r.get(0),
         )?;
-        if held + reviews as i64 > REVIEW_LIMIT {
+        if !ids.is_empty() && held + ids.len() as i64 > REVIEW_LIMIT {
             return Err(Error::new("review_capacity"));
         }
-        Ok(())
+        Ok(ids)
     }
 }
 /// The member that marks an intent as a batch of submitted reviews.

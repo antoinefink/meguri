@@ -14,12 +14,12 @@ use meguri_sched::{
     states::{fsrs_glue::FsrsCache, interval_limits::Delay},
     timing::SchedDay,
 };
-use meguri_storage::StorageError;
+use meguri_storage::{StorageError, queries::revlog_fsrs::HistorySelection};
 use rusqlite::OptionalExtension;
 
-/// A tagged leech is the only note a batch rewrites. Its two images must fit
-/// the recovery intent, where JSON makes every byte up to four times larger.
-const NOTE_BYTES: i64 = 400 * 1024;
+/// A new leech is the only note a batch rewrites. This only keeps the capture
+/// itself from failing; `submit` decides what fits a commit.
+const NOTE_BYTES: i64 = 1024 * 1024;
 
 pub(in crate::collection::mcp::study) struct Answer {
     pub card: CardId,
@@ -28,7 +28,12 @@ pub(in crate::collection::mcp::study) struct Answer {
     pub taken: u64,
 }
 /// A review that is refused alone, by its public status.
-pub(in crate::collection::mcp::study) type Outcome = std::result::Result<Value, &'static str>;
+pub(in crate::collection::mcp::study) type Refused = &'static str;
+pub(in crate::collection::mcp::study) struct Accepted {
+    pub outcome: Value,
+    /// For the load balancer, once the caller keeps the answer.
+    entry: Option<(DeckConfigId, u32, Entry)>,
+}
 
 pub(in crate::collection::mcp::study) struct Call {
     now: i64,
@@ -36,7 +41,7 @@ pub(in crate::collection::mcp::study) struct Call {
     day: SchedDay,
     easy_days: bool,
     models: FsrsCache,
-    /// Built after the first day maintenance, as a started session does.
+    /// Built after day maintenance, as a started session does.
     balancer: Option<Option<LoadBalancer>>,
 }
 
@@ -79,14 +84,17 @@ impl Call {
         })
     }
 
-    /// The caller owns a savepoint and rolls it back unless this is accepted.
-    pub fn answer(&mut self, c: &Connection, request: &Answer) -> Result<Outcome> {
+    /// Everything that can refuse a card without predicting its answers.
+    pub fn check(&mut self, c: &Connection, id: CardId) -> Result<std::result::Result<(Card, DeckConfigId), Refused>> {
         let rows = BorrowedRows(c);
-        let Some(card) = read!(rows.card(request.card)) else {
+        let Some(card) = read!(rows.card(id)) else {
             return Ok(Err("not_found"));
         };
         if card.original_deck_id.0 != 0 {
             return Ok(Err("filtered_deck"));
+        }
+        if card.queue == CardQueue::Suspended {
+            return Ok(Err("suspended"));
         }
         let Some(deck) = read!(rows.deck(card.deck_id)) else {
             return Ok(Err("unsupported_card"));
@@ -94,9 +102,6 @@ impl Call {
         let DeckKind::Normal(normal) = &deck.kind.kind else {
             return Ok(Err("filtered_deck"));
         };
-        if card.queue == CardQueue::Suspended {
-            return Ok(Err("suspended"));
-        }
         let home = DeckConfigId(normal.config_id);
         let preset = match row(PresetView::for_config(&rows, home))? {
             Ok(preset) if self.easy_days => preset,
@@ -105,8 +110,37 @@ impl Call {
         if !meguri_sched::compat::params_support::supported(&mut self.models, &preset) {
             return Ok(Err("unsupported_preset"));
         }
-        day::maintain(c, self.now, self.west)?;
-        let card = rows.card(card.id).map_err(storage)?.ok_or_else(missing)?;
+        // Without stored memory the prediction reads the card's history.
+        if card.card_type != CardType::New && card.data.memory_state.is_none() {
+            let selection = HistorySelection::Cards(vec![card.id]);
+            read!(rows.visit_fsrs_histories(&selection, |_, _| Ok::<(), StorageError>(())));
+        }
+        if card.data.last_review_secs.is_none() {
+            read!(rows.fsrs_last_review_time(card.id));
+        }
+        Ok(Ok((card, home)))
+    }
+
+    /// Day maintenance can touch every buried card, too many for a recovery
+    /// intent. Like a session start it is idempotent and commits by itself.
+    pub fn maintain(&self, c: &Connection) -> Result<()> {
+        day::maintain(c, self.now, self.west)
+    }
+
+    pub fn keep(&mut self, accepted: Accepted) -> Value {
+        if let (Some(Some(cache)), Some((preset, day, entry))) = (&mut self.balancer, accepted.entry) {
+            cache.append(preset, day, entry);
+        }
+        accepted.outcome
+    }
+
+    /// The caller owns a savepoint and rolls it back unless it keeps the answer.
+    pub fn answer(&mut self, c: &Connection, request: &Answer) -> Result<std::result::Result<Accepted, Refused>> {
+        let rows = BorrowedRows(c);
+        let (card, home) = match self.check(c, request.card)? {
+            Ok(found) => found,
+            Err(status) => return Ok(Err(status)),
+        };
         if self.balancer.is_none() {
             self.balancer = Some(states::balancing(&rows, self.now, self.west, self.day)?.0);
         }
@@ -147,7 +181,7 @@ impl Call {
         if plan.leech {
             let bytes: Option<i64> = c
                 .query_row(
-                    "SELECT octet_length(flds)+octet_length(tags) FROM notes WHERE id=?1",
+                    "SELECT octet_length(flds)+octet_length(tags)+octet_length(sfld) FROM notes WHERE id=?1",
                     [card.note_id.0],
                     |r| r.get(0),
                 )
@@ -167,26 +201,25 @@ impl Call {
             &plan,
             request.rating,
         )?;
-        if plan.card.queue == CardQueue::Review
-            && let Some(Some(cache)) = &mut self.balancer
-        {
-            let entry = Entry {
+        let entry = (plan.card.queue == CardQueue::Review).then_some((
+            home,
+            plan.card.interval,
+            Entry {
                 card: card.id,
                 note: card.note_id,
-            };
-            cache.append(home, plan.card.interval, entry);
-        }
-        debug_assert!(plan.card.card_type != CardType::New);
+            },
+        ));
         let interval = i64::from(chosen.revlog.interval);
         // As stored in the card, so every later read gives the same number.
         let stored: Value = serde_json::from_str(&plan.card.data.to_text()).map_err(storage)?;
-        Ok(Ok(json!({
+        let outcome = json!({
             "due_at_ms": due_at * 1000,
             "interval": {"value": interval.abs(), "unit": if interval < 0 {"seconds"} else {"days"}},
             "stability": stored["s"],
             "leech": plan.leech,
             "suspended": plan.suspended,
-        })))
+        });
+        Ok(Ok(Accepted { outcome, entry }))
     }
 
     /// Between the card's last review and now. A taken row ID moves the answer

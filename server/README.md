@@ -177,6 +177,7 @@ Shared tools run on native and Worker backends; management tools below are nativ
 | Shared / read: objects and settings | `get_deck_tree`, `get_deck`, `get_note_type`, `list_tags`, `get_deck_options`, `list_presets`, `get_scheduling_preferences` |
 | Shared / read: checks and statistics | `validate_notes`, `find_duplicates`, `validate_note_type`, `check_collection`, `get_collection_stats`, `get_due_forecast`, `get_study_activity`, `get_sync_status` |
 | Shared / write: immediate legacy note writes and staging | `create_note`, `edit_note`, `prepare_media_upload` |
+| Native / write: graded reviews | `submit_reviews` saves at once and needs no management consent; see [Submit graded reviews](#submit-graded-reviews) |
 | Native / write with management consent | `store_media` publishes staged files immediately |
 | Native read tools for deck analysis | `audit_cards`, `download_notes`, `count_cards`, `simulate_workload` |
 | Native / read: feedback to the operator | `send_feedback` saves the message on the server, never in the collection |
@@ -263,6 +264,7 @@ curl "$ORIGIN/api/v1/submit_reviews" -H "Authorization: Bearer $KEY" \
 - Give each answer its own `review_id` and keep it until you have the result. After a lost response or a 5xx error, send the same request again: within 30 days a repeat returns the first outcome and counts once.
 - Intervals start when the server handles the request. The history keeps `answered_at_ms`, moved between the card's last review and now if it lies outside, and `taken_ms` up to the preset's maximum.
 - `minutes_west` is the person's offset from UTC, positive to the west: Berlin is -60 in winter and -120 in summer.
+- Before a downgrade to a release without this tool, let applications finish sending. Such a release does not know the receipts, and leaves them behind when it deletes an account.
 - FSRS must be on for the collection, otherwise the call fails with `unsupported_collection`.
 
 Contracts: `specs/servers/meguri-sync-api.md` and, for reviews, `specs/servers/meguri-collection-mcp.md` M18.

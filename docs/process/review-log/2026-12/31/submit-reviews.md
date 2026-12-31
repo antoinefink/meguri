@@ -24,3 +24,36 @@ the MCP. This replaces "No graded reviews for now" of 2026-12-28. Native server 
   after the reset could make a repeat count twice. They hold digests and the outcome.
 - Process: Antoine accepted the two exceptions of pull request #399 for this change
   (`docs/process/standing-decisions.md`).
+
+## Independent review
+
+Two separate agents read the change without running it. Neither found a lost or
+doubled review.
+
+- Scheduling and data safety. Two inputs failed the whole call on every retry, now
+  fixed with tests. Day maintenance of thousands of stale buried cards did not fit one
+  recovery intent; it now commits first and by itself, as a web session start does.
+  Large leech notes could do the same; a review that no longer fits starts the next
+  commit, and one that never fits is `unsupported_card`. A full receipt store refused
+  repeats of recorded reviews. An unreadable history row failed the batch.
+- Interface and tests. The published text did not name every status. The consent page
+  did not mention reviews. A suspended card without its deck had the wrong status.
+  Three assertions depended on the clock. Eight concurrent repeats replace two.
+- Privacy: the second reviewer read every changed file at `21350f30` in full and
+  classified all of them as public. The pinned hashes of the private-token scan are not
+  refreshed here, because this machine has no token set.
+
+Accepted: consent text for older limited connections stays as it is. The Worker shares
+it, and does not record reviews.
+
+## Verification
+
+This cloud machine uses a tool image built from the repository's Dockerfile with its own
+certificate authority added.
+
+- The new tests compare a real web study session with the API over HTTP on two equal
+  collections, kill the server on both sides of the commit, and sync as a device.
+- 442 of 443 focused server tests passed on the first version; the last one counted the
+  published tools. The study, review and transport tests passed on the final code.
+- Server lint and static checks passed. The full suites run in GitHub Actions.
+- Not run here: the browser suite. Only a consent text and its assertion changed there.

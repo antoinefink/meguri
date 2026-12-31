@@ -7,7 +7,10 @@ use super::*;
 use crate::collection::mcp::Authority;
 use meguri_model::ids::CardId;
 use meguri_sched::answer::Rating;
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 /// Checked arguments, in the order given.
 pub(crate) struct Review {
@@ -37,9 +40,11 @@ impl Review {
         ))
     }
 }
-/// One commit stays far below the limits of a recovery intent.
-const COMMIT_ROWS: i64 = 1000;
-const COMMIT_BYTES: i64 = 256 * 1024;
+/// Whether the captured rows still fit one recovery intent (4 MiB of JSON):
+/// two images of each row, up to four characters for a byte, and its layout.
+fn fits((rows, bytes): (i64, i64)) -> bool {
+    rows * 1500 + bytes * 8 < 3_500_000
+}
 
 fn result(review: &Review, status: &str, outcome: Option<&Value>) -> Value {
     let mut value = json!({"review_id":review.review_id,"status":status});
@@ -65,9 +70,29 @@ pub(crate) fn run<A: Authority>(
     let guard = authority.admit(true)?;
     let journal = Journal::open(receipts)?;
     let reviews = &submission.reviews;
-    journal.admit_reviews(account, now, reviews.len())?;
+    let digests = reviews.iter().map(Review::digests).collect::<Result<Vec<_>>>()?;
+    let ids = digests.iter().map(|d| d.0).collect::<BTreeSet<_>>();
+    let fresh = journal.admit_reviews(account, now, ids)?;
     let mut results = Vec::with_capacity(reviews.len());
     let mut call = None;
+    if !fresh.is_empty() {
+        let mut c = crate::collection::schema::open_mcp(collection, true)?;
+        submitted::ready(&c)?;
+        let tx = c
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(crate::collection::mcp::sql_error)?;
+        let mut opened = Call::open(&tx, now, submission.minutes_west)?;
+        for (review, (id, _)) in reviews.iter().zip(&digests) {
+            // A call that saves nothing changes nothing, not even the day.
+            if fresh.contains(id) && opened.check(&tx, CardId(review.card))?.is_ok() {
+                opened.maintain(&tx)?;
+                authority.recheck(&guard)?;
+                tx.commit().map_err(|_| Error::new("storage_unavailable"))?;
+                break;
+            }
+        }
+        call = Some(opened);
+    }
     let mut saved = false;
     while results.len() < reviews.len() {
         // `busy` promises that nothing was saved, which an earlier commit ends.
@@ -84,13 +109,9 @@ pub(crate) fn run<A: Authority>(
         let tx = c
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| begun(crate::collection::mcp::sql_error(e)))?;
-        let call = match &mut call {
-            Some(call) => call,
-            none => none.insert(Call::open(&tx, now, submission.minutes_west)?),
-        };
         let mut recorded = BTreeMap::<[u8; 32], SavedReview>::new();
         while let Some(review) = reviews.get(results.len()) {
-            let (id, content) = review.digests()?;
+            let (id, content) = digests[results.len()];
             let earlier = match recorded.get(&id) {
                 Some(r) => Some((r.content.to_vec(), r.outcome.clone())),
                 None => journal.review(account, &id)?,
@@ -103,6 +124,8 @@ pub(crate) fn run<A: Authority>(
                 });
                 continue;
             }
+            // Every ID without a receipt was fresh, so the call is open.
+            let call = call.as_mut().ok_or_else(|| Error::new("internal_error"))?;
             tx.execute_batch("SAVEPOINT submitted_review")?;
             let answered = call.answer(
                 &tx,
@@ -113,9 +136,17 @@ pub(crate) fn run<A: Authority>(
                     taken: review.taken,
                 },
             )?;
+            let full = answered.is_ok() && !fits(capture.used(&tx)?);
+            if full && !recorded.is_empty() {
+                // Save the others first; this one starts the next commit.
+                tx.execute_batch("ROLLBACK TO submitted_review; RELEASE submitted_review")?;
+                break;
+            }
+            let answered = if full { Err("unsupported_card") } else { answered };
             match answered {
-                Ok(outcome) => {
+                Ok(accepted) => {
                     tx.execute_batch("RELEASE submitted_review")?;
+                    let outcome = call.keep(accepted);
                     results.push(result(review, "accepted", Some(&outcome)));
                     recorded.insert(
                         id,
@@ -126,10 +157,6 @@ pub(crate) fn run<A: Authority>(
                             outcome,
                         },
                     );
-                    let (rows, bytes) = capture.used(&tx)?;
-                    if rows > COMMIT_ROWS || bytes > COMMIT_BYTES {
-                        break;
-                    }
                 }
                 Err(status) => {
                     tx.execute_batch("ROLLBACK TO submitted_review; RELEASE submitted_review")?;

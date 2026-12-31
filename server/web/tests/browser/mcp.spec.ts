@@ -590,7 +590,7 @@ for (const width of [1280, 320]) {
     await expect(page.getByRole("radio")).toHaveCount(2);
     await expect(page.getByRole("checkbox")).toHaveCount(0);
     await expect(read).toHaveAccessibleDescription("View notes, cards, decks, note types, review history and stats. Download your full collection database. Receive synced images and audio for card previews, including files named directly in drafts.");
-    await expect(write).toHaveAccessibleDescription("Everything in Read, plus add, edit and delete notes, upload images, audio and PDFs, and make bulk changes. Manage decks, note types, templates and scheduling, including deleting decks.");
+    await expect(write).toHaveAccessibleDescription("Everything in Read, plus add, edit and delete notes, upload images, audio and PDFs, and make bulk changes. Manage decks, note types, templates and scheduling, including deleting decks. Record reviews from other applications.");
     for (const text of [client, "synthetic.member", callbackHost]) await expect(page.getByText(text, { exact: true })).toBeVisible();
     for (const action of ["Allow", "Deny"]) await expect(page.getByRole("button", { name: action, exact: true })).toBeVisible();
     await privateMemory(page);
