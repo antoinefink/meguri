@@ -265,7 +265,7 @@ curl "$ORIGIN/api/v1/submit_reviews" -H "Authorization: Bearer $KEY" \
 - Intervals start when the server handles the request. The history keeps `answered_at_ms`, moved between the card's last review and now if it lies outside, and `taken_ms` up to the preset's maximum.
 - `minutes_west` is the person's offset from UTC, positive to the west: Berlin is -60 in winter and -120 in summer.
 - Before a downgrade to a release without this tool, let applications finish sending. Such a release does not know the receipts, and leaves them behind when it deletes an account.
-- FSRS must be on for the collection, otherwise the call fails with `unsupported_collection`.
+- FSRS must be on for the collection, otherwise a call with new reviews fails with `unsupported_collection`.
 
 Contracts: `specs/servers/meguri-sync-api.md` and, for reviews, `specs/servers/meguri-collection-mcp.md` M18.
 

@@ -39,6 +39,9 @@ doubled review.
 - Interface and tests. The published text did not name every status. The consent page
   did not mention reviews. A suspended card without its deck had the wrong status.
   Three assertions depended on the clock. Eight concurrent repeats replace two.
+- The first reviewer read the fixes at `ab49e6c9` and found no defect. Repeats still get
+  their outcome with FSRS off, which the contract now says. The same review classified
+  the files changed there as public.
 - Privacy: the second reviewer read every changed file at `21350f30` in full and
   classified all of them as public. The pinned hashes of the private-token scan are not
   refreshed here, because this machine has no token set.
