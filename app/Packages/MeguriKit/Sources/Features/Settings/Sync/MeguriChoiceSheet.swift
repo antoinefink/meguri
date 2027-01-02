@@ -213,10 +213,13 @@ public struct MeguriChoiceSheet: View {
                 if facts.unsent { Text(SyncText.value("sync.meguri.preview.unsent")).font(.footnote).foregroundStyle(.secondary) }
                 counts(facts.device, facts.server)
             } else {
-                DisclosureGroup(SyncText.value("sync.choice.counts"), isExpanded: $showsCounts) {
-                    counts(facts.device, facts.server).padding(.top, Spacing.xSmall)
+                VStack(alignment: .leading, spacing: Spacing.xSmall) {
+                    // Otherwise SwiftUI assigns the disclosure identifier to the expanded grid
+                    // and includes the grid in the button's touch target.
+                    DisclosureGroup(SyncText.value("sync.choice.counts"), isExpanded: $showsCounts) { EmptyView() }
+                        .accessibilityIdentifier("sync.keepCollection.counts")
+                    if showsCounts { counts(facts.device, facts.server) }
                 }
-                .accessibilityIdentifier("sync.keepCollection.counts")
             }
         }
     }
@@ -324,7 +327,9 @@ public struct MeguriChoiceSheet: View {
             GridRow {
                 Text(verbatim: "").accessibilityHidden(true)
                 Text(MeguriChoiceText.named("sync.choice.thisDevice")).gridColumnAlignment(.trailing)
+                    .accessibilityHidden(true)
                 Text(SyncText.value("sync.service.meguri")).gridColumnAlignment(.trailing)
+                    .accessibilityHidden(true)
             }
             .font(.subheadline).foregroundStyle(.secondary)
             count("sync.counts.notes", device?.notes.formatted(), server?.notes.formatted())
@@ -333,20 +338,22 @@ public struct MeguriChoiceSheet: View {
             count("sync.counts.lastReview", instant(device?.lastReviewMs), instant(server?.lastReviewMs))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sync.keepCollection.totals")
     }
     private func count(_ key: String, _ device: String?, _ server: String?) -> some View {
         let none = SyncText.value("sync.choice.counts.none")
         return GridRow {
             Text(SyncText.value(key)).frame(maxWidth: .infinity, alignment: .leading)
+                // Each number with the side it belongs to.
+                .accessibilityValue([(MeguriChoiceText.named("sync.choice.thisDevice"), device), (SyncText.value("sync.service.meguri"), server)]
+                    .map { $0.0 + ": " + ($0.1 ?? none) }.formatted(.list(type: .and)))
             Text(device ?? "–").monospacedDigit()
+                .accessibilityHidden(true)
             Text(server ?? "–").monospacedDigit()
+                .accessibilityHidden(true)
         }
         .foregroundStyle(device == server ? .secondary : .primary)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(SyncText.value(key))
-        // Each number with the side it belongs to.
-        .accessibilityValue([(MeguriChoiceText.named("sync.choice.thisDevice"), device), (SyncText.value("sync.service.meguri"), server)]
-            .map { $0.0 + ": " + ($0.1 ?? none) }.formatted(.list(type: .and)))
     }
     private func instant(_ value: Int64?) -> String? { value.map { SyncText.instant($0, now: clock.now()) } }
 

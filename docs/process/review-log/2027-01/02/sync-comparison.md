@@ -37,3 +37,13 @@ Antigravity independently reviewed the complete public contents and paths of the
 Antigravity's next review found two remaining issues. A single named deck might hold only some of the notes, and the settings warning could say “also” without a preceding loss. The final patch (`cleanroom/20270102T093914Z-34273`) keeps a partial deck count, fixes the settings sentence and labels a later review in the fallback. Antigravity reviewed the fixes and found no regression. The final Docker selection passed all 72 tests (`core-test/20270102T094048Z-35978`).
 
 The final Swift selection passed all 30 cases (`swift-test/20270102T094201Z-37476`).
+
+## Expanded counts
+
+The iPad and Mac previews passed nine steps each (`drive/20270102T094325Z-39972`, `drive/20270102T094528Z-44000`). A separate iPhone check exposed the same identifier on 15 elements when counts opened (`drive/20270102T094812Z-47927`). Each row repeated three times. Moving the identifier to the label duplicated it on the text and button (`095025Z-51633`). Grouping the grid fixed the repeated values but left two elements with the same identifier (`095300Z-55633`).
+
+The final change (`cleanroom/20270102T095438Z-59191`) keeps the grid outside the native disclosure's hit area. Each row exposes both named values on its leading text. Antigravity reviewed the iterations and found no blocking issue in the final patch. The iPhone passed ten steps with rotation (`drive/20270102T095551Z-59679`). The Mac driver missed the triangle by clicking the middle of the label (`095711Z-63224`). Clicking the triangle passed nine steps including the unavailable comparison (`drive/20270102T095945Z-69198`). The expanded accessibility trees on both platforms expose all four rows once, each with both values. An unrelated Xcode permission prompt partly covered the Mac capture. No permissions changed.
+
+The private design artifact was unavailable. The repository design sources and native renders supplied the reference. Artifact reads, use of its mock kit and updates to it were skipped.
+
+On iPad the disclosure was below the visible sheet (`095827Z-66076`). Scrolling to it first passed ten steps, including checks that the totals appeared on opening and disappeared on closing (`drive/20270102T100052Z-71934`).
