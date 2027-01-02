@@ -101,13 +101,15 @@ fi
 recorder=$!
 start="$(date +%s)"
 while kill -0 "$recorder" 2>/dev/null; do
+  # Poll before checking the limit so a clock rollover cannot stop startup.
+  sleep 1 &
+  wait "$!"
+  kill -0 "$recorder" 2>/dev/null || break
   if [ $(($(date +%s) - start)) -ge "$max" ]; then
     echo "sim-record: stopping at the $max s limit" >>"$log"
     reason=limit
     finish
   fi
-  sleep 1 &
-  wait "$!"
 done
 reason=recorder-exited
 finish
