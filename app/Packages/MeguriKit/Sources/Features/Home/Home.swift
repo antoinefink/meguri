@@ -939,7 +939,7 @@ private struct HomeDeckBranch: View {
     #if !os(macOS)
     /// The system's disclosure indicator at its own size, drawn only.
     private var triangle: some View {
-        DisclosureGroup(isExpanded: expanded) { EmptyView() } label: { EmptyView() }
+        DisclosureGroup(isExpanded: .constant(expanded.wrappedValue)) { EmptyView() } label: { EmptyView() }
             .fixedSize()
             .allowsHitTesting(false)
             // One element first: hidden alone, the group still exports its own
@@ -951,14 +951,16 @@ private struct HomeDeckBranch: View {
     /// row's leading inset and a little over the name's start.
     private var disclosure: some View {
         // Only this control owns disclosure semantics; selection and child rows are siblings.
-        Button { expanded.wrappedValue.toggle() } label: { Color.clear }
-            .buttonStyle(.plain)
-            .frame(width: ControlMetrics.minimumTarget, height: ControlMetrics.minimumTarget)
-            .contentShape(Rectangle())
-            // The name as a label: as text it would count as clipped in this control's frame.
-            .accessibilityLabel(Text(verbatim: spokenPath))
-            .accessibilityValue(disclosureValue)
-            .accessibilityIdentifier("home.deck.disclosure.\(node.id)")
+        Button { expanded.wrappedValue.toggle() } label: {
+            Color.clear
+                .frame(width: ControlMetrics.minimumTarget, height: ControlMetrics.minimumTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // The name as a label: as text it would count as clipped in this control's frame.
+        .accessibilityLabel(Text(verbatim: spokenPath))
+        .accessibilityValue(disclosureValue)
+        .accessibilityIdentifier("home.deck.disclosure.\(node.id)")
     }
 
     private var disclosureValue: Text {
