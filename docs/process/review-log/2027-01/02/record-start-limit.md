@@ -15,4 +15,6 @@ The test clock advances from 100 to 101. The test measures elapsed time between 
 - Docker selftests matching `record` in `agent_loop.bats` and `sim_vm.bats` passed 25/25, including the original PID case (`selftest/20270102T091656Z-11610`).
 - Antigravity independently reviewed the full session record and path and confirmed only public operational metadata. SHA-256 for `docs/process/provenance/sessions/s-20270102T091016Z-a64d0129.json` is `15373e4994069b6fb78fd03a2da1f1d7d2e8e861c0f3adc38a1b8a2c33511fca`.
 
-The commit hooks scan added lines and enforce provenance. The PR carries the hosted similarity check. [Inherited integration findings](../../../verification-status.md) remain open.
+Antigravity reviewed the worker and test changes on `15a677dc0` and found no actionable defect. It checked the timing assertion, signal handling, recorder exit reason and Bash 3.2 compatibility.
+
+The commit hooks scan added lines and enforce provenance. Session and trailer checks passed (`static-checks/20270102T091947Z-17518`). [PR #414](https://github.com/antoinefink/meguri/pull/414) carries the hosted similarity check. [Inherited integration findings](../../../verification-status.md) remain open.
