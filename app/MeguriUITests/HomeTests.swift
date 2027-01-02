@@ -1,10 +1,81 @@
 import Foundation
 import XCTest
+#if os(iOS)
+import UIKit
+import notify
+#endif
 
 /// Production Home and the generated, public local-review recipe. No screen route
 /// or preview DTO stands in for the collection-owned disclosure/save actions.
 @MainActor
 final class HomeTests: XCTestCase {
+    func testWidePhoneDisclosureRetainsTodayAndSelectedDeck() throws {
+        #if os(macOS)
+        throw XCTSkip("The list beside Today is a touch layout")
+        #else
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Wide phone split layout") }
+        let original = XCUIDevice.shared.orientation
+        let app = try launchFixture(compact: false)
+        addTeardownBlock { @MainActor in
+            XCUIDevice.shared.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let window = app.windows.firstMatch
+        let landscape = waitUntil { window.frame.width > window.frame.height }
+        if !landscape, XCUIScreen.screens.count > 1, window.frame.width < window.frame.height {
+            throw XCTSkip("Unsupported multi-screen phone: the app window remains portrait after rotation")
+        }
+        XCTAssertTrue(landscape, "The wide phone test requires a landscape app window")
+        _ = try row(app, named: "Local Review")
+        let today = app.buttons["home.today.row"]
+        if !today.waitForExistence(timeout: 1) {
+            // Keep the default phone shell; only switch if rotation left it compact.
+            let bundle = try BuildUnderTest.current().bundleIdentifier
+            XCTAssertEqual(notify_post("\(bundle).testhooks.toggleSizeClass"), UInt32(NOTIFY_STATUS_OK))
+        }
+        XCTAssertTrue(today.waitForExistence(timeout: 10), "Require the phone's list beside Today")
+        let parent = try row(app, named: "Local Review")
+        let parentID = parent.identifier
+        let childID = try row(app, named: "Local Review › Cards").identifier
+        let list = app.collectionViews.containing(.button, identifier: "home.today.row").firstMatch
+        let child = list.buttons[childID]
+        let parentCell = list.cells.containing(.button, identifier: parentID).firstMatch
+        let todayCell = list.cells.containing(.button, identifier: "home.today.row").firstMatch
+        let toggle = try disclosure(app, rowIdentifier: parentID)
+        XCTAssertGreaterThanOrEqual(toggle.frame.width, 43.5, "Disclosure must be at least 44 pt wide, allowing half-point rounding")
+        XCTAssertGreaterThanOrEqual(toggle.frame.height, 43.5, "Disclosure must be at least 44 pt tall, allowing half-point rounding")
+        func tapDisclosure(at point: CGVector, expanded: Bool) {
+            toggle.coordinate(withNormalizedOffset: point).tap()
+            assertSettled(toggle, value: expanded ? "Expanded" : "Collapsed")
+            XCTAssertTrue(expanded ? child.waitForExistence(timeout: 10) : child.waitForNonExistence(timeout: 10))
+        }
+        XCTAssertTrue(child.waitForExistence(timeout: 10))
+        XCTAssertTrue(todayCell.isSelected, "Today must initially be selected")
+        XCTAssertFalse(parentCell.isSelected)
+        for (point, expanded) in [
+            (CGVector(dx: 0.5, dy: 0.5), false),
+            (CGVector(dx: 0.1, dy: 0.5), true),
+            (CGVector(dx: 0.5, dy: 0.5), false)
+        ] {
+            tapDisclosure(at: point, expanded: expanded)
+            XCTAssertTrue(todayCell.isSelected, "Disclosure must retain Today")
+            XCTAssertFalse(parentCell.isSelected)
+            XCTAssertFalse(app.buttons["home.deck.study"].exists, "Disclosure must retain Today")
+        }
+        parent.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        try assertPage(app, rowIdentifier: parentID)
+        XCTAssertTrue(waitUntil { parentCell.isSelected })
+        assertSettled(toggle, value: "Collapsed")
+        XCTAssertFalse(child.exists, "Selecting the parent's name must not expand it")
+        for (point, expanded) in [(CGVector(dx: 0.5, dy: 0.5), true), (CGVector(dx: 0.9, dy: 0.9), false)] {
+            tapDisclosure(at: point, expanded: expanded)
+            XCTAssertTrue(parentCell.isSelected, "Disclosure must retain the selected parent")
+            XCTAssertFalse(todayCell.isSelected)
+            try assertPage(app, rowIdentifier: parentID)
+        }
+        #endif
+    }
+
     func testNativeDeckDisclosureAndSelectionStayIndependent() throws {
         let app = try launchFixture()
         let parent = try row(app, named: "Local Review")
@@ -79,7 +150,7 @@ final class HomeTests: XCTestCase {
         // collapse_scope_selection_and_not_found; Home's AX tree cannot prove them.
     }
 
-    private func launchFixture() throws -> XCUIApplication {
+    private func launchFixture(compact: Bool = true) throws -> XCUIApplication {
         continueAfterFailure = false
         #if os(macOS)
         throw XCTSkip("This regression exercises the native iPhone/iPad disclosure hierarchy")
@@ -89,17 +160,27 @@ final class HomeTests: XCTestCase {
             throw XCTSkip("The generated recipe requires an isolated development test container")
         }
         let app = XCUIApplication()
-        app.launchArguments = launchArguments(fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/local-review-1"))
+        app.launchArguments = launchArguments(fixture: build.repositoryRoot.appending(path: "build/fixtures/recipes/local-review-1"),
+            compact: compact)
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         return app
         #endif
     }
 
-    private func launchArguments(fixture: URL? = nil) -> [String] {
-        // Exercise the root List on both device classes, including narrow iPad windows.
+    private func launchArguments(fixture: URL? = nil, compact: Bool = true) -> [String] {
+        // Omitting the override preserves RootView's phone shell for the wide test.
         MeguriLaunch(fixture: fixture, now: "2030-01-15T10:00:00+01:00", timeZone: "Europe/Paris",
-            locale: "en_US", animations: false, extra: ["-MeguriSizeClass", "compact"]).arguments
+            locale: "en_US", animations: false, extra: compact ? ["-MeguriSizeClass", "compact"] : []).arguments
+    }
+
+    private func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            guard Date() < deadline else { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return true
     }
 
     private func row(_ app: XCUIApplication, named name: String) throws -> XCUIElement {
