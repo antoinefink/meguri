@@ -156,28 +156,86 @@ public enum MeguriChoiceText {
         add(value.presets.count, "slider.horizontal.3", "sync.choice.row.presets", value.presets.first)
         return rows
     }
+    /// Neutral rows for differing versions of the same records, shown once.
+    public static func versionRows(_ value: MeguriSetupVersions) -> [Row] {
+        let values: [(UInt64, String, String, String?)] = [
+            (value.notes.notes, "doc.text", "sync.choice.row.notes", decks(value.notes)),
+            (value.cards, "rectangle", "sync.choice.row.cards", nil),
+            (value.noteTypes.count, "rectangle.stack", "sync.choice.versions.noteTypes", value.noteTypes.first),
+            (value.decks.count, "square.stack.3d.up", "sync.choice.versions.decks", value.decks.first),
+            (value.presets.count, "slider.horizontal.3", "sync.choice.versions.presets", value.presets.first)
+        ]
+        return values.filter { $0.0 > 0 }.map { count, symbol, key, detail in
+            .init(symbol: symbol, title: SyncText.format(key, Int64(clamping: count)), detail: detail)
+        }
+    }
+    /// An empty list cannot claim containment when versions or settings differ.
+    public static func showsOnly(_ side: Side, _ value: MeguriSetupComparison) -> Bool {
+        !(side == .device ? value.device : value.server).isEmpty || (value.versions.isEmpty && !value.settingsDiffer)
+    }
     /// What disappears from `side` when the other one is kept.
     public static func loss(_ side: Side, _ value: MeguriSetupComparison, now: Date) -> String {
         let titles = rows(side == .device ? value.device : value.server, now: now).map(\.title)
-        guard !titles.isEmpty else {
-            return SyncText.value(value.settingsDiffer ? "sync.choice.loses.settings" : "sync.choice.loses.nothing")
+        var sentences: [String] = []
+        if !value.versions.isEmpty {
+            sentences.append(side == .device ? named("sync.choice.versions.replaces.device") : SyncText.value("sync.choice.versions.replaces.server"))
         }
-        let list = titles.formatted(.list(type: .and))
-        return side == .device ? SyncText.format("sync.choice.loses.device", list, device)
-            : SyncText.format("sync.choice.loses.server", list)
+        if !titles.isEmpty {
+            let list = titles.formatted(.list(type: .and))
+            sentences.append(side == .device ? SyncText.format("sync.choice.loses.device", list, device)
+                : SyncText.format("sync.choice.loses.server", list))
+        }
+        if value.settingsDiffer {
+            if sentences.isEmpty {
+                sentences.append(SyncText.value("sync.choice.loses.settings"))
+            } else {
+                sentences.append(side == .device ? named("sync.choice.loses.settingsAlso.device")
+                    : SyncText.value("sync.choice.loses.settingsAlso.server"))
+            }
+        }
+        return sentences.isEmpty ? SyncText.value("sync.choice.loses.nothing") : sentences.joined(separator: " ")
     }
     public static func summary(_ value: MeguriSetupComparison) -> String {
-        switch (value.device.isEmpty, value.server.isEmpty, value.settingsDiffer) {
-        case (true, true, false): SyncText.value("sync.choice.summary.same")
-        case (true, true, true): SyncText.value("sync.choice.summary.settings")
-        case (false, true, false): named("sync.choice.summary.deviceAhead")
-        case (true, false, false): named("sync.choice.summary.serverAhead")
-        default: SyncText.value("sync.choice.summary.both")
+        if value.same { return SyncText.value("sync.choice.summary.same") }
+        if !value.versions.isEmpty {
+            let versions = switch value.laterVersion {
+            case .device?: named("sync.choice.versions.summary.device")
+            case .server?: SyncText.value("sync.choice.versions.summary.server")
+            case nil: SyncText.value("sync.choice.versions.summary.undirected")
+            }
+            return value.device.isEmpty && value.server.isEmpty && !value.settingsDiffer ? versions
+                : versions + " " + SyncText.value("sync.choice.versions.summary.otherChanges")
         }
+        switch (value.device.isEmpty, value.server.isEmpty) {
+        case (true, true): return SyncText.value("sync.choice.summary.settings")
+        case _ where value.settingsDiffer: return SyncText.value("sync.choice.summary.contentAndSettings")
+        case (false, true): return named("sync.choice.summary.deviceAhead")
+        case (true, false): return named("sync.choice.summary.serverAhead")
+        default: return SyncText.value("sync.choice.summary.both")
+        }
+    }
+    /// On success use only recorded row/review activity. Fallback facts can
+    /// supply last change/review when comparison is unavailable, including an explicit unknown.
+    public static func activity(_ side: Side, comparison: MeguriSetupComparison?, fallback: MeguriSetupSide?, now: Date) -> String {
+        if let comparison {
+            let value = side == .device ? comparison.deviceLatestActivityMs : comparison.serverLatestActivityMs
+            return validActivity(value).map { SyncText.format("sync.choice.latestActivity", SyncText.instant($0, now: now)) }
+                ?? SyncText.value("sync.choice.latestActivity.unavailable")
+        }
+        let review = validActivity(fallback?.lastReviewMs)
+        if let change = validActivity(fallback?.lastChangeMs), change >= (review ?? change) {
+            return SyncText.format("sync.choice.lastChanged", SyncText.instant(change, now: now))
+        }
+        return review.map { SyncText.format("sync.choice.lastReview", SyncText.instant($0, now: now)) }
+            ?? SyncText.value("sync.choice.latestActivity.unavailable")
+    }
+    private static func validActivity(_ value: Int64?) -> Int64? {
+        guard let value, (1...253_402_300_799_999).contains(value) else { return nil }
+        return value
     }
     private static func decks(_ value: MeguriSetupDifference.Notes) -> String? {
         guard let first = value.decks.first else { return nil }
-        if value.decks.count == 1, value.otherDecks == 0 { return first.name }
+        if value.decks.count == 1, value.otherDecks == 0, first.notes == value.notes { return first.name }
         var names = value.decks.map { SyncText.format("sync.choice.deck", $0.name, Int64(clamping: $0.notes)) }
         if value.otherDecks > 0 { names.append(SyncText.format("sync.choice.moreDecks", Int64(clamping: value.otherDecks))) }
         return names.joined(separator: " · ")

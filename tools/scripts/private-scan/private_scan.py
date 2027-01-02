@@ -1477,7 +1477,7 @@ PUBLIC_ARTIFACTS = {
         'edba139cde56f1dc7c10598a9de920c034b31d800320ed3e0068480e8fe6fb99',
     # Complete final-content PUBLIC review: Codex sync_standards, 2026-11-27.
     'specs/sync/status-strings.md':
-        '3df09969c247865e9b8764d79b67a748b4ded35dd4f9ceb4a557fed1470d731f',
+        '550606231bd20bf6ab5abe144b11c1db8e5c3d96c65db289e1d9b07badae59ce',
     # Complete public design review for native backup recovery, 2026-11-26.
     'docs/design/screens.md':
         '56e8aee5d42aec1c619bdf279c17454872a227f2a607bc0e8e554b7a379096f0',

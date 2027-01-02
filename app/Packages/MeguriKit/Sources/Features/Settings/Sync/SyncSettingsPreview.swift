@@ -27,7 +27,7 @@ public enum SyncSettingsPreview {
 
     /// Invented moments of N15.3's sheet; no core decided or compared them.
     public enum ChoiceExample: String, CaseIterable, Sendable {
-        case both, deviceAhead, same, reading, counts, uploadOnly, sending, done, stopped
+        case both, versions, deviceAhead, same, reading, counts, uploadOnly, sending, done, stopped
     }
 
     /// The service change confirmation's examples (T21.1): the old service's
@@ -119,11 +119,18 @@ private struct SyncSettingsPreviewScreen: View {
         let edited = MeguriSetupDifference(notesEdited: .init(notes: 5, decks: [.init(name: "Spanish", notes: 4), .init(name: "German", notes: 1)]),
             noteTypes: .init(count: 1, first: "Country"))
         let state: MeguriSetupComparisonState = switch example {
-        case .both: .ready(.init(device: studied, server: edited))
-        case .deviceAhead: .ready(.init(device: studied, server: .init()))
+        case .both: .ready(.init(device: studied, server: edited,
+            deviceLatestActivityMs: now - 240_000, serverLatestActivityMs: now - day))
+        case .versions: .ready(.init(device: .init(), server: .init(),
+            versions: .init(notes: .init(notes: 27, decks: [.init(name: "Languages", notes: 27)]),
+                            noteTypes: .init(count: 1, first: "Phrase")), laterVersion: .server,
+            deviceLatestActivityMs: now - day, serverLatestActivityMs: now - 240_000))
+        case .deviceAhead: .ready(.init(device: studied, server: .init(),
+            deviceLatestActivityMs: now - 240_000, serverLatestActivityMs: now - day))
         case .reading: .reading
         case .counts: .unavailable
-        case .same, .uploadOnly, .sending, .done, .stopped: .ready(.init(device: .init(), server: .init()))
+        case .same, .uploadOnly, .sending, .done, .stopped: .ready(.init(device: .init(), server: .init(),
+            deviceLatestActivityMs: now - 240_000, serverLatestActivityMs: now - 240_000))
         }
         let phase: MeguriCollectionChoice.Phase = switch example {
         case .sending: .transferring
@@ -131,19 +138,33 @@ private struct SyncSettingsPreviewScreen: View {
         case .stopped: .stopped
         default: .choosing
         }
-        return MeguriChoiceSheet(collection: collection, choice: .init(host: .main, phase: phase,
-            facts: keepCollectionFacts(collection, row: example == .uploadOnly ? .askUploadOnly : .ask),
+        let facts: MeguriSetupFacts
+        if example == .versions {
+            // Same identities and totals, with differing versions only.
+            let side = MeguriSetupSide(notes: 27, cards: 27, reviews: 80, mediaFiles: 0,
+                lastChangeMs: nil, lastReviewMs: now - 2 * day)
+            facts = .init(row: .ask, device: side, server: side, unsent: true)
+        } else if example == .same {
+            let side = MeguriSetupSide(notes: 1_204, cards: 2_318, reviews: 18_452, mediaFiles: 312,
+                lastChangeMs: now - 240_000, lastReviewMs: now - 260_000)
+            facts = .init(row: .ask, device: side, server: side, unsent: false)
+        } else {
+            facts = keepCollectionFacts(collection, row: example == .uploadOnly ? .askUploadOnly : .ask)
+        }
+        return MeguriChoiceSheet(collection: collection, choice: .init(host: .main, phase: phase, facts: facts,
             keeps: phase == .transferring || phase == .done ? .keepDevice : nil), fixture: state)
     }
     /// Invented counts for both sides (MP6.3 row 4); no core decided them.
     private static func keepCollectionFacts(_ collection: ReviewCollection, row: MeguriSetupRow) -> MeguriSetupFacts {
         let now = Int64(collection.configuration.clock.now().timeIntervalSince1970 * 1_000)
         return .init(row: row,
-            device: .init(notes: 1_204, cards: 2_318, reviews: 18_452, mediaFiles: 312, lastChangeMs: now - 240_000, lastReviewMs: now - 260_000),
-            server: row == .askUploadOnly ? nil : .init(notes: 1_198, cards: 2_306, reviews: 18_120, mediaFiles: nil, lastChangeMs: now - 86_400_000, lastReviewMs: now - 86_460_000),
+            device: .init(notes: 1_224, cards: 2_332, reviews: 18_532, mediaFiles: 312, lastChangeMs: now - 240_000, lastReviewMs: now - 260_000),
+            server: row == .askUploadOnly ? nil : .init(notes: 1_198, cards: 2_306, reviews: 18_120, mediaFiles: nil, lastChangeMs: nil, lastReviewMs: now - 86_460_000),
             unsent: true)
     }
 }
 
 #Preview("Meguri Sync connected") { SyncSettingsPreview.screen(.meguriConnected) }
 #Preview("Troubleshooting") { SyncSettingsPreview.screen(.meguriRoundFailed, page: .troubleshooting) }
+
+#Preview("Different versions") { SyncSettingsPreview.screen(.meguriNeedsYou, page: .keepCollection(.versions)) }

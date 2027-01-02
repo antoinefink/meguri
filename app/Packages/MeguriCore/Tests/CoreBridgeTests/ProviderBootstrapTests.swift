@@ -256,6 +256,33 @@ extension EventTests {
             noteTypes: .init(count: 10, first: "Country"), presets: .init(count: 11)))
         #expect(!value.isEmpty && MeguriSetupDifference().isEmpty)
     }
+    @Test func ProviderSetupComparisonKeepsVersionsDirectionAndIndependentActivity() {
+        let empty = MeguriCoreBindings.ProviderSetupDifference(reviews: 0, firstReviewMs: nil,
+            notesAdded: .init(notes: 0, decks: [], otherDecks: 0), notesEdited: .init(notes: 0, decks: [], otherDecks: 0),
+            cardsAdded: 0, cardsChanged: 0, decks: .init(count: 0, first: nil), notetypes: .init(count: 0, first: nil),
+            presets: .init(count: 0, first: nil))
+        let versions = MeguriCoreBindings.ProviderSetupVersions(notes: .init(notes: 27, decks: [.init(deck: "Japanese", notes: 27)], otherDecks: 0),
+            cards: 2, decks: .init(count: 3, first: "A / B"), notetypes: .init(count: 1, first: "Country"),
+            presets: .init(count: 4, first: "Normal"))
+        for direction in [nil, .device, .server] as [MeguriCoreBindings.ProviderSetupLaterVersion?] {
+            let raw = MeguriCoreBindings.ProviderSetupComparison(device: empty, server: empty, versions: versions, laterVersion: direction,
+                deviceLatestActivityMs: 1_799_000_000_000, serverLatestActivityMs: 1_800_000_000_123, settingsDiffer: true)
+            let value = MeguriSetupComparison(raw)
+            #expect(value.device.isEmpty && value.server.isEmpty && value.settingsDiffer && !value.same)
+            #expect(value.versions == .init(notes: .init(notes: 27, decks: [.init(name: "Japanese", notes: 27)]),
+                cards: 2, decks: .init(count: 3, first: "A / B"), noteTypes: .init(count: 1, first: "Country"),
+                presets: .init(count: 4, first: "Normal")))
+            let expected: MeguriSetupComparison.LaterVersion? = direction.map { $0 == .device ? .device : .server }
+            #expect(value.laterVersion == expected)
+            #expect(value.deviceLatestActivityMs == 1_799_000_000_000 && value.serverLatestActivityMs == 1_800_000_000_123)
+        }
+        let unknown = MeguriSetupComparison(MeguriCoreBindings.ProviderSetupComparison(device: empty, server: empty,
+            versions: .init(notes: .init(notes: 0, decks: [], otherDecks: 0), cards: 0, decks: .init(count: 0, first: nil),
+                            notetypes: .init(count: 0, first: nil), presets: .init(count: 0, first: nil)),
+            laterVersion: nil, deviceLatestActivityMs: nil, serverLatestActivityMs: nil, settingsDiffer: false))
+        #expect(unknown.same && unknown.versions.isEmpty)
+        #expect(unknown.deviceLatestActivityMs == nil && unknown.serverLatestActivityMs == nil && unknown.laterVersion == nil)
+    }
     @Test func ADetachedSetupDecisionComparesNothingByItself() async throws {
         let facts = MeguriSetupFacts(row: .ask, device: nil, server: nil, unsent: false)
         await #expect(throws: BridgeError.self) { _ = try await MeguriSetupDecision(detached: facts).comparison() }
