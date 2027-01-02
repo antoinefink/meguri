@@ -14,15 +14,24 @@ final class HomeTests: XCTestCase {
         throw XCTSkip("The list beside Today is a touch layout")
         #else
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Wide phone split layout") }
-        let orientation = XCUIDevice.shared.orientation
+        let original = XCUIDevice.shared.orientation
         let app = try launchFixture(compact: false)
-        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = orientation }
+        addTeardownBlock { @MainActor in
+            XCUIDevice.shared.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        }
         XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertTrue(waitUntil { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height })
+        let window = app.windows.firstMatch
+        let landscape = waitUntil { window.frame.width > window.frame.height }
+        if !landscape, XCUIScreen.screens.count > 1, window.frame.width < window.frame.height {
+            throw XCTSkip("Unsupported multi-screen phone: the app window remains portrait after rotation")
+        }
+        XCTAssertTrue(landscape, "The wide phone test requires a landscape app window")
+        _ = try row(app, named: "Local Review")
         let today = app.buttons["home.today.row"]
-        if !today.waitForExistence(timeout: 10) {
+        if !today.waitForExistence(timeout: 1) {
+            // Keep the default phone shell; only switch if rotation left it compact.
             let bundle = try BuildUnderTest.current().bundleIdentifier
-            notify_post("\(bundle).testhooks.toggleSizeClass")
+            XCTAssertEqual(notify_post("\(bundle).testhooks.toggleSizeClass"), UInt32(NOTIFY_STATUS_OK))
         }
         XCTAssertTrue(today.waitForExistence(timeout: 10), "Require the phone's list beside Today")
         let parent = try row(app, named: "Local Review")
@@ -33,22 +42,33 @@ final class HomeTests: XCTestCase {
         let parentCell = list.cells.containing(.button, identifier: parentID).firstMatch
         let todayCell = list.cells.containing(.button, identifier: "home.today.row").firstMatch
         let toggle = try disclosure(app, rowIdentifier: parentID)
+        XCTAssertGreaterThanOrEqual(toggle.frame.width, 43.5, "Disclosure must be at least 44 pt wide, allowing half-point rounding")
+        XCTAssertGreaterThanOrEqual(toggle.frame.height, 43.5, "Disclosure must be at least 44 pt tall, allowing half-point rounding")
+        func tapDisclosure(at point: CGVector, expanded: Bool) {
+            toggle.coordinate(withNormalizedOffset: point).tap()
+            assertSettled(toggle, value: expanded ? "Expanded" : "Collapsed")
+            XCTAssertTrue(expanded ? child.waitForExistence(timeout: 10) : child.waitForNonExistence(timeout: 10))
+        }
         XCTAssertTrue(child.waitForExistence(timeout: 10))
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        assertSettled(toggle, value: "Collapsed")
-        XCTAssertTrue(child.waitForNonExistence(timeout: 10))
-        XCTAssertTrue(todayCell.isSelected)
+        XCTAssertTrue(todayCell.isSelected, "Today must initially be selected")
         XCTAssertFalse(parentCell.isSelected)
-        XCTAssertFalse(app.buttons["home.deck.study"].exists, "Disclosure must retain Today")
+        for (point, expanded) in [
+            (CGVector(dx: 0.5, dy: 0.5), false),
+            (CGVector(dx: 0.1, dy: 0.5), true),
+            (CGVector(dx: 0.5, dy: 0.5), false)
+        ] {
+            tapDisclosure(at: point, expanded: expanded)
+            XCTAssertTrue(todayCell.isSelected, "Disclosure must retain Today")
+            XCTAssertFalse(parentCell.isSelected)
+            XCTAssertFalse(app.buttons["home.deck.study"].exists, "Disclosure must retain Today")
+        }
         parent.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         try assertPage(app, rowIdentifier: parentID)
         XCTAssertTrue(waitUntil { parentCell.isSelected })
         assertSettled(toggle, value: "Collapsed")
         XCTAssertFalse(child.exists, "Selecting the parent's name must not expand it")
         for (point, expanded) in [(CGVector(dx: 0.5, dy: 0.5), true), (CGVector(dx: 0.9, dy: 0.9), false)] {
-            toggle.coordinate(withNormalizedOffset: point).tap()
-            assertSettled(toggle, value: expanded ? "Expanded" : "Collapsed")
-            XCTAssertTrue(expanded ? child.waitForExistence(timeout: 10) : child.waitForNonExistence(timeout: 10))
+            tapDisclosure(at: point, expanded: expanded)
             XCTAssertTrue(parentCell.isSelected, "Disclosure must retain the selected parent")
             XCTAssertFalse(todayCell.isSelected)
             try assertPage(app, rowIdentifier: parentID)
