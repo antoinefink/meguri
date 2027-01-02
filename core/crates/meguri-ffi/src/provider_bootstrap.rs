@@ -8,7 +8,7 @@ use meguri_host::{ManualTransferTask, MeguriAccess, MeguriBootstrapDirection, Me
 use meguri_sync::{HostKey, oneway::{MediaConfirmation, MediaPreview, Preview, TransferError},
     policy::Operation, provider::{MeguriConnection, MeguriReadiness, MeguriReadyRefusal, MediaRefusal},
     provider_media::{MediaAccounting, PromisedState}};
-use meguri_storage::compare::{NamedDifference, NoteDifference, SideDifference};
+use meguri_storage::compare::{DifferentVersions, LaterVersion, NamedDifference, NoteDifference, SideDifference};
 use std::sync::{Arc, Mutex, PoisonError, atomic::{AtomicBool, Ordering}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -171,8 +171,23 @@ impl From<SideDifference> for ProviderSetupDifference {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderSetupVersions {
+    pub notes: ProviderSetupNoteDifference, pub cards: u64,
+    pub decks: ProviderSetupNamedDifference, pub notetypes: ProviderSetupNamedDifference, pub presets: ProviderSetupNamedDifference,
+}
+impl From<DifferentVersions> for ProviderSetupVersions {
+    fn from(value: DifferentVersions) -> Self {
+        Self { notes: value.notes.into(), cards: value.cards, decks: value.decks.into(),
+            notetypes: value.notetypes.into(), presets: value.presets.into() }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ProviderSetupLaterVersion { Device, Server }
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ProviderSetupComparison {
     pub device: ProviderSetupDifference, pub server: ProviderSetupDifference,
+    pub versions: ProviderSetupVersions, pub later_version: Option<ProviderSetupLaterVersion>,
+    pub device_latest_activity_ms: Option<i64>, pub server_latest_activity_ms: Option<i64>,
     /// Tags or collection settings differ; no count above names them.
     pub settings_differ: bool,
 }
@@ -202,7 +217,12 @@ impl ProviderSetupDecision {
         let stopped = || self.comparison_stopped.load(Ordering::Relaxed);
         if stopped() { return Ok(None); }
         Ok(self.owner.host.meguri_setup_comparison(&self.inner, &stopped).map(|value| ProviderSetupComparison {
-            device: value.device.into(), server: value.other.into(), settings_differ: value.settings_differ }))
+            device: value.device.into(), server: value.other.into(), versions: value.versions.into(),
+            later_version: value.later_version.map(|side| match side {
+                LaterVersion::Device => ProviderSetupLaterVersion::Device, LaterVersion::Other => ProviderSetupLaterVersion::Server }),
+            device_latest_activity_ms: value.device_latest_activity.map(|at| at.0),
+            server_latest_activity_ms: value.other_latest_activity.map(|at| at.0),
+            settings_differ: value.settings_differ }))
     }
     pub fn stop_comparison(&self) {
         callback::enter("ProviderSetupDecision.stop_comparison");

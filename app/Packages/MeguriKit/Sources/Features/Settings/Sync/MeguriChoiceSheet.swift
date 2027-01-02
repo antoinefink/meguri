@@ -190,6 +190,16 @@ public struct MeguriChoiceSheet: View {
         }
     }
     @ViewBuilder private var question: some View {
+        if let comparison, !comparison.versions.isEmpty {
+            VStack(alignment: .leading, spacing: Spacing.small) {
+                Text(SyncText.value("sync.choice.versions.title"))
+                    .font(.headline).accessibilityAddTraits(.isHeader)
+                differenceRows(MeguriChoiceText.versionRows(comparison.versions))
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("sync.keepCollection.versions")
+        }
         columns {
             side(.device)
             side(.server)
@@ -235,12 +245,16 @@ public struct MeguriChoiceSheet: View {
                           systemImage: device ? MeguriChoiceText.deviceSymbol : "cloud")
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
-                    if let change = facts?.lastChangeMs {
-                        Text(SyncText.format("sync.choice.lastChanged", SyncText.instant(change, now: clock.now())))
+                    if !reading {
+                        Text(MeguriChoiceText.activity(side, comparison: comparison, fallback: facts, now: clock.now()))
                             .font(.footnote).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier(device ? "sync.keepCollection.device.activity" : "sync.keepCollection.server.activity")
                     }
                 }
-                if reading || comparison != nil { differences(side) }
+                if reading || comparison.map({ MeguriChoiceText.showsOnly(side, $0) }) == true {
+                    differences(side)
+                }
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: Spacing.xSmall) {
                     Button(role: .destructive) { answer(device ? .keepDevice : .keepServer) } label: {
@@ -273,15 +287,7 @@ public struct MeguriChoiceSheet: View {
                 .font(.subheadline).foregroundStyle(.secondary)
             if let comparison {
                 let rows = MeguriChoiceText.rows(device ? comparison.device : comparison.server, now: clock.now())
-                ForEach(rows) { row in
-                    Label {
-                        VStack(alignment: .leading) {
-                            Text(row.title)
-                            if let detail = row.detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
-                        }
-                    } icon: { Image(systemName: row.symbol).foregroundStyle(.secondary) }
-                    .accessibilityElement(children: .combine)
-                }
+                differenceRows(rows)
                 if rows.isEmpty {
                     Label(device ? SyncText.value("sync.choice.only.none.device") : MeguriChoiceText.named("sync.choice.only.none.server"),
                           systemImage: "checkmark")
@@ -292,6 +298,17 @@ public struct MeguriChoiceSheet: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+    private func differenceRows(_ rows: [MeguriChoiceText.Row]) -> some View {
+        ForEach(rows) { row in
+            Label {
+                VStack(alignment: .leading) {
+                    Text(row.title)
+                    if let detail = row.detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
+                }
+            } icon: { Image(systemName: row.symbol).foregroundStyle(.secondary) }
+            .accessibilityElement(children: .combine)
+        }
     }
     /// What the choice loses is on the other side.
     private func consequence(_ kept: MeguriChoiceText.Side) -> String {

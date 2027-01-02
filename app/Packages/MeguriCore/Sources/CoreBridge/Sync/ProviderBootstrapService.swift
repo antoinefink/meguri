@@ -192,10 +192,14 @@ public struct MeguriSetupDifference: Sendable, Equatable {
         public init(notes: UInt64 = 0, decks: [Deck] = [], otherDecks: UInt64 = 0) {
             self.notes = notes; self.decks = decks; self.otherDecks = otherDecks
         }
+        init(_ raw: MeguriCoreBindings.ProviderSetupNoteDifference) {
+            self.init(notes: raw.notes, decks: raw.decks.map { .init(name: $0.deck, notes: $0.notes) }, otherDecks: raw.otherDecks)
+        }
     }
     public struct Named: Sendable, Equatable {
         public let count: UInt64, first: String?
         public init(count: UInt64 = 0, first: String? = nil) { self.count = count; self.first = first }
+        init(_ raw: MeguriCoreBindings.ProviderSetupNamedDifference) { self.init(count: raw.count, first: raw.first) }
     }
     public let reviews: UInt64, firstReviewMs: Int64?
     public let notesAdded: Notes, notesEdited: Notes
@@ -211,21 +215,46 @@ public struct MeguriSetupDifference: Sendable, Equatable {
     }
     public var isEmpty: Bool { self == .init() }
     init(_ raw: MeguriCoreBindings.ProviderSetupDifference) {
-        func notes(_ raw: MeguriCoreBindings.ProviderSetupNoteDifference) -> Notes {
-            .init(notes: raw.notes, decks: raw.decks.map { .init(name: $0.deck, notes: $0.notes) }, otherDecks: raw.otherDecks)
-        }
-        func named(_ raw: MeguriCoreBindings.ProviderSetupNamedDifference) -> Named { .init(count: raw.count, first: raw.first) }
-        self.init(reviews: raw.reviews, firstReviewMs: raw.firstReviewMs, notesAdded: notes(raw.notesAdded),
-                  notesEdited: notes(raw.notesEdited), cardsAdded: raw.cardsAdded, cardsChanged: raw.cardsChanged,
-                  decks: named(raw.decks), noteTypes: named(raw.notetypes), presets: named(raw.presets))
+        self.init(reviews: raw.reviews, firstReviewMs: raw.firstReviewMs, notesAdded: .init(raw.notesAdded),
+                  notesEdited: .init(raw.notesEdited), cardsAdded: raw.cardsAdded, cardsChanged: raw.cardsChanged,
+                  decks: .init(raw.decks), noteTypes: .init(raw.notetypes), presets: .init(raw.presets))
+    }
+}
+/// Paired differing records, counted once by identity, with no side-only rows.
+public struct MeguriSetupVersions: Sendable, Equatable {
+    public let notes: MeguriSetupDifference.Notes, cards: UInt64
+    public let decks: MeguriSetupDifference.Named, noteTypes: MeguriSetupDifference.Named, presets: MeguriSetupDifference.Named
+    public init(notes: MeguriSetupDifference.Notes = .init(), cards: UInt64 = 0,
+                decks: MeguriSetupDifference.Named = .init(), noteTypes: MeguriSetupDifference.Named = .init(),
+                presets: MeguriSetupDifference.Named = .init()) {
+        self.notes = notes; self.cards = cards; self.decks = decks; self.noteTypes = noteTypes; self.presets = presets
+    }
+    public var isEmpty: Bool { self == .init() }
+    init(_ raw: MeguriCoreBindings.ProviderSetupVersions) {
+        self.init(notes: .init(raw.notes), cards: raw.cards, decks: .init(raw.decks), noteTypes: .init(raw.notetypes), presets: .init(raw.presets))
     }
 }
 public struct MeguriSetupComparison: Sendable, Equatable {
+    public enum LaterVersion: Sendable, Equatable { case device, server }
     public let device: MeguriSetupDifference, server: MeguriSetupDifference
+    public let versions: MeguriSetupVersions, laterVersion: LaterVersion?
+    /// Display metadata, separate from the differences. Times alone prove no containment.
+    public let deviceLatestActivityMs: Int64?, serverLatestActivityMs: Int64?
     /// Tags or collection settings differ; no count of either side names them.
     public let settingsDiffer: Bool
-    public init(device: MeguriSetupDifference, server: MeguriSetupDifference, settingsDiffer: Bool = false) {
-        self.device = device; self.server = server; self.settingsDiffer = settingsDiffer
+    public init(device: MeguriSetupDifference, server: MeguriSetupDifference, versions: MeguriSetupVersions = .init(),
+                laterVersion: LaterVersion? = nil, deviceLatestActivityMs: Int64? = nil, serverLatestActivityMs: Int64? = nil,
+                settingsDiffer: Bool = false) {
+        self.device = device; self.server = server; self.versions = versions; self.laterVersion = laterVersion
+        self.deviceLatestActivityMs = deviceLatestActivityMs; self.serverLatestActivityMs = serverLatestActivityMs
+        self.settingsDiffer = settingsDiffer
+    }
+    public var same: Bool { device.isEmpty && server.isEmpty && versions.isEmpty && !settingsDiffer }
+    init(_ raw: MeguriCoreBindings.ProviderSetupComparison) {
+        self.init(device: .init(raw.device), server: .init(raw.server), versions: .init(raw.versions),
+                  laterVersion: raw.laterVersion.map { $0 == .device ? .device : .server },
+                  deviceLatestActivityMs: raw.deviceLatestActivityMs, serverLatestActivityMs: raw.serverLatestActivityMs,
+                  settingsDiffer: raw.settingsDiffer)
     }
 }
 /// The comparison can take seconds on a large collection. It has a queue of its
@@ -257,7 +286,7 @@ public final class MeguriSetupDecision: Sendable {
         if let detachedComparison { return try await detachedComparison() }
         let raw = try raw
         guard let value = try await SetupComparisonLane.shared.call(.providerSetupComparison, { try raw.comparison() }) else { return nil }
-        return .init(device: .init(value.device), server: .init(value.server), settingsDiffer: value.settingsDiffer)
+        return .init(value)
     }
     /// Permanent for this decision.
     public func stopComparison() async {

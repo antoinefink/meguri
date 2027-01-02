@@ -1,6 +1,218 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "sync.choice.lastReview": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last review\n%@"
+          }
+        }
+      }
+    },
+    "sync.choice.loses.settingsAlso.device": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This also replaces settings or tags on this %@."
+          }
+        }
+      }
+    },
+    "sync.choice.versions.summary.otherChanges": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other changes may also be lost."
+          }
+        }
+      }
+    },
+    "sync.choice.versions.title": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Different versions"
+          }
+        }
+      }
+    },
+    "sync.choice.versions.summary.server": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The items in “Different versions” were edited more recently on Meguri Sync. Keeping one collection replaces the other."
+          }
+        }
+      }
+    },
+    "sync.choice.versions.summary.device": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The items in “Different versions” were edited more recently on this %@. Keeping one collection replaces the other."
+          }
+        }
+      }
+    },
+    "sync.choice.versions.summary.undirected": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some items have different versions. Keeping one collection replaces the other."
+          }
+        }
+      }
+    },
+    "sync.choice.versions.replaces.server": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This replaces the server’s versions of these items."
+          }
+        }
+      }
+    },
+    "sync.choice.versions.replaces.device": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This replaces the versions on this %@."
+          }
+        }
+      }
+    },
+    "sync.choice.loses.settingsAlso.server": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This also replaces settings or tags on the server."
+          }
+        }
+      }
+    },
+    "sync.choice.summary.contentAndSettings": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The collections differ in content and settings or tags. Keeping either collection replaces the other."
+          }
+        }
+      }
+    },
+    "sync.choice.latestActivity": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest edit or review\n%@"
+          }
+        }
+      }
+    },
+    "sync.choice.latestActivity.unavailable": {
+      "comment": "N15.3 comparison sheet. Display only; no recommendation.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest edit or review unavailable"
+          }
+        }
+      }
+    },
+    "sync.choice.versions.noteTypes": {
+      "comment": "Neutral count of paired differing records, shown once.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld note type"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld note types"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.choice.versions.decks": {
+      "comment": "Neutral count of paired differing records, shown once.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld deck"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld decks"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sync.choice.versions.presets": {
+      "comment": "Neutral count of paired differing records, shown once.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld deck preset"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld deck presets"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "sync.meguri.full.preparing": {
       "comment": "Full sync: observed phase or cumulative count. Media checks include local and server entries, not unique files.",
       "localizations": {

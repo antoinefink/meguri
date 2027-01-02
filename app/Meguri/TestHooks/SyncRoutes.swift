@@ -69,6 +69,7 @@ extension TestHooks {
             registry.register("settings/sync/keep-collection") { context in
                 .screen { SyncSettingsPreview.screen(.meguriNeedsYou, page: .keepCollection(.both), configuration: context.configuration) }
             }
+            registry.register("settings/sync/keep-collection/versions") { keepCollection(.versions, $0) }
             registry.register("settings/sync/keep-collection/device-ahead") { keepCollection(.deviceAhead, $0) }
             registry.register("settings/sync/keep-collection/same") { keepCollection(.same, $0) }
             registry.register("settings/sync/keep-collection/reading") { keepCollection(.reading, $0) }

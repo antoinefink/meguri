@@ -1,4 +1,4 @@
-//! What each of two collections holds that the other lacks, for the
+//! What differs between two collections, for the
 //! keep-collection question (`sync/meguri-provider` MP6.3 row 4).
 //!
 //! Read only. Both sides are walked in primary-key order, one row of each at a
@@ -66,16 +66,73 @@ impl SideDifference {
         self == &Self::default()
     }
 }
+/// Differing rows with the same identity whose two versions both receive credit.
+/// Each row appears once here, rather than in either side's differences.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DifferentVersions {
+    pub notes: NoteDifference,
+    pub cards: u64,
+    pub decks: NamedDifference,
+    pub notetypes: NamedDifference,
+    pub presets: NamedDifference,
+}
+impl DifferentVersions {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaterVersion {
+    Device,
+    Other,
+}
+
+/// Aggregate only paired differing rows. Every pair must have valid times
+/// and the same strict direction; a tie, unknown time or mixed direction vetoes it.
+#[derive(Default)]
+struct EditTimes {
+    seen: bool,
+    later: Option<LaterVersion>,
+}
+impl EditTimes {
+    fn see(&mut self, device: i64, other: i64) {
+        let later = if timestamp(device, true).is_none() || timestamp(other, true).is_none() || device == other {
+            None
+        } else if device > other {
+            Some(LaterVersion::Device)
+        } else {
+            Some(LaterVersion::Other)
+        };
+        self.later = if !self.seen || self.later == later { later } else { None };
+        self.seen = true;
+    }
+}
+/// Positive dates through the end of year 9999, in either stored unit.
+fn timestamp(value: i64, seconds: bool) -> Option<i64> {
+    let millis = if seconds { value.checked_mul(1000) } else { Some(value) };
+    millis.filter(|value| (1..=253_402_300_799_999).contains(value))
+}
+/// Display metadata only: invalid stamps supply no date.
+fn activity(latest: &mut Option<EpochMillis>, value: i64, seconds: bool) {
+    if let Some(value) = timestamp(value, seconds) {
+        *latest = Some(EpochMillis(latest.map_or(value, |at| at.0.max(value))));
+    }
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CollectionComparison {
     pub device: SideDifference,
     pub other: SideDifference,
+    pub versions: DifferentVersions,
+    pub later_version: Option<LaterVersion>,
+    /// Latest recorded edit or review, including unchanged rows. Never col.mod.
+    pub device_latest_activity: Option<EpochMillis>,
+    pub other_latest_activity: Option<EpochMillis>,
     /// Tags or collection settings differ: named by no count above.
     pub settings_differ: bool,
 }
 impl CollectionComparison {
     pub fn same(&self) -> bool {
-        self.device.is_empty() && self.other.is_empty() && !self.settings_differ
+        self.device.is_empty() && self.other.is_empty() && self.versions.is_empty() && !self.settings_differ
     }
 }
 
@@ -182,27 +239,32 @@ fn same_cells(a: &Row<'_>, b: &Row<'_>, from: usize) -> rusqlite::Result<bool> {
 }
 
 /// The notes one side is credited with, and the first card's deck of each.
+type FirstCard = Option<(i64, i64)>;
 #[derive(Default)]
 struct Notes {
-    added: HashMap<i64, Option<(i64, i64)>>,
-    edited: HashMap<i64, Option<(i64, i64)>>,
+    added: HashMap<i64, FirstCard>,
+    edited: HashMap<i64, FirstCard>,
 }
 impl Notes {
     fn see_card(&mut self, note: i64, ord: i64, deck: i64) {
         for notes in [&mut self.added, &mut self.edited] {
-            if let Some(first) = notes.get_mut(&note)
-                && first.is_none_or(|(seen, _)| ord < seen)
-            {
-                *first = Some((ord, deck));
+            if let Some(first) = notes.get_mut(&note) {
+                see_first_card(first, ord, deck);
             }
         }
     }
 }
-fn by_deck(notes: &HashMap<i64, Option<(i64, i64)>>, names: &HashMap<i64, String>) -> NoteDifference {
+fn see_first_card(first: &mut FirstCard, ord: i64, deck: i64) {
+    if first.is_none_or(|(seen, _)| ord < seen) {
+        *first = Some((ord, deck));
+    }
+}
+fn by_deck(notes: impl ExactSizeIterator<Item = Option<i64>>, names: &Named) -> NoteDifference {
+    let total = notes.len() as u64;
     let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
-    for (_, deck) in notes.values().flatten() {
-        if let Some(name) = names.get(deck) {
-            *counts.entry(name).or_default() += 1;
+    for deck in notes.flatten() {
+        if let Some((name, ..)) = names.get(&deck) {
+            *counts.entry(name.as_str()).or_default() += 1;
         }
     }
     let mut decks: Vec<_> = counts
@@ -213,27 +275,29 @@ fn by_deck(notes: &HashMap<i64, Option<(i64, i64)>>, names: &HashMap<i64, String
     decks.sort_by_key(|deck| std::cmp::Reverse(deck.notes));
     let other_decks = decks.len().saturating_sub(NAMED_DECKS) as u64;
     decks.truncate(NAMED_DECKS);
-    NoteDifference { notes: notes.len() as u64, decks, other_decks }
-}
-fn deck_names(conn: &Connection) -> rusqlite::Result<HashMap<i64, String>> {
-    conn.prepare("SELECT id, name FROM decks")?
-        .query_map([], |row| Ok((row.get(0)?, human_name(&row.get::<_, String>(1)?))))?
-        .collect()
+    NoteDifference { notes: total, decks, other_decks }
 }
 
 /// A small table of named rows: name, modification seconds, usn, content.
 type Named = BTreeMap<i64, (String, i64, i64, Vec<u8>)>;
-fn named(device: &Named, other: &Named, credit: &Credit) -> (NamedDifference, NamedDifference) {
-    let (mut here, mut there) = (Vec::new(), Vec::new());
+fn named(
+    device: &Named,
+    other: &Named,
+    credit: &Credit,
+    times: &mut EditTimes,
+) -> (NamedDifference, NamedDifference, NamedDifference) {
+    let (mut here, mut there, mut versions) = (Vec::new(), Vec::new(), Vec::new());
     for (id, row) in device {
         match other.get(id) {
             None => here.push(&row.0),
             Some(b) if (&b.0, &b.3) != (&row.0, &row.3) => {
                 let (left, right) = credit.sides((row.1, row.2), (b.1, b.2));
-                if left {
+                if left && right {
+                    versions.push((&row.0, &b.0));
+                    times.see(row.1, b.1);
+                } else if left {
                     here.push(&row.0);
-                }
-                if right {
+                } else if right {
                     there.push(&b.0);
                 }
             }
@@ -245,16 +309,21 @@ fn named(device: &Named, other: &Named, credit: &Credit) -> (NamedDifference, Na
         count: names.len() as u64,
         first: names.into_iter().min().cloned(),
     };
-    (count(here), count(there))
+    let paired = NamedDifference {
+        count: versions.len() as u64,
+        first: versions.into_iter().min().map(|(a, b)| if a == b { a.clone() } else { format!("{a} / {b}") }),
+    };
+    (count(here), count(there), paired)
 }
 /// Length-prefixed, so that two different rows never hash the same bytes.
 fn add_cell(content: &mut Vec<u8>, cell: &[u8]) {
     content.extend((cell.len() as u64).to_le_bytes());
     content.extend(cell);
 }
-fn named_rows(conn: &Connection, sql: &str) -> rusqlite::Result<Named> {
+fn named_rows(conn: &Connection, sql: &str, latest: &mut Option<EpochMillis>) -> rusqlite::Result<Named> {
     conn.prepare(sql)?
         .query_map([], |row| {
+            activity(latest, row.get(2)?, true);
             let mut content = Vec::new();
             add_cell(&mut content, row.get_ref(4)?.as_bytes().unwrap_or_default());
             Ok((row.get(0)?, (human_name(&row.get::<_, String>(1)?), row.get(2)?, row.get(3)?, content)))
@@ -262,8 +331,8 @@ fn named_rows(conn: &Connection, sql: &str) -> rusqlite::Result<Named> {
         .collect()
 }
 /// A note type's fields and card templates belong to it.
-fn notetypes(conn: &Connection) -> rusqlite::Result<Named> {
-    let mut types = named_rows(conn, "SELECT id, name, mtime_secs, usn, config FROM notetypes")?;
+fn notetypes(conn: &Connection, latest: &mut Option<EpochMillis>) -> rusqlite::Result<Named> {
+    let mut types = named_rows(conn, "SELECT id, name, mtime_secs, usn, config FROM notetypes", latest)?;
     for table in ["fields", "templates"] {
         let mut parts = conn.prepare(&format!("SELECT ntid, ord, name, config FROM {table} ORDER BY ntid, ord"))?;
         let mut parts = parts.query([])?;
@@ -312,11 +381,20 @@ fn compare(
     let shared = synced_before && last_sync > 0 && created == other_created && other_schema <= last_sync;
     let credit = Credit { last_shared: shared.then_some(last_sync), next_usn };
     let mut result = CollectionComparison::default();
-    let CollectionComparison { device: here, other: there, .. } = &mut result;
+    let CollectionComparison {
+        device: here, other: there, versions,
+        device_latest_activity: latest_here, other_latest_activity: latest_there, ..
+    } = &mut result;
+    let mut times = EditTimes::default();
 
     let (mut reviewed_here, mut reviewed_there) = (HashSet::new(), HashSet::new());
     let reviews = "SELECT id, cid, ease, ivl, lastIvl, factor, time, type FROM revlog ORDER BY id";
     walk(device, other, reviews, &mut cancel, |a, b| {
+        for (row, latest) in [(a, &mut *latest_here), (b, &mut *latest_there)] {
+            if let Some(row) = row {
+                activity(latest, row.get(0)?, false);
+            }
+        }
         // Two devices that answered in the same millisecond each hold a review under one id.
         if let (Some(a), Some(b)) = (a, b)
             && same_cells(a, b, 1)?
@@ -335,7 +413,13 @@ fn compare(
     })?;
 
     let (mut notes_here, mut notes_there) = (Notes::default(), Notes::default());
+    let mut notes_versions: HashMap<i64, [FirstCard; 2]> = HashMap::new();
     walk(device, other, "SELECT id, mod, usn, mid, tags, flds FROM notes ORDER BY id", &mut cancel, |a, b| {
+        for (row, latest) in [(a, &mut *latest_here), (b, &mut *latest_there)] {
+            if let Some(row) = row {
+                activity(latest, row.get(1)?, true);
+            }
+        }
         match (a, b) {
             (Some(row), None) => {
                 notes_here.added.insert(row.get(0)?, None);
@@ -345,10 +429,12 @@ fn compare(
             }
             (Some(a), Some(b)) if !same_cells(a, b, 3)? => {
                 let (left, right) = credit.sides((a.get(1)?, a.get(2)?), (b.get(1)?, b.get(2)?));
-                if left {
+                if left && right {
+                    notes_versions.insert(a.get(0)?, [None; 2]);
+                    times.see(a.get(1)?, b.get(1)?);
+                } else if left {
                     notes_here.edited.insert(a.get(0)?, None);
-                }
-                if right {
+                } else if right {
                     notes_there.edited.insert(b.get(0)?, None);
                 }
             }
@@ -363,9 +449,15 @@ fn compare(
     let cards = "SELECT id, mod, usn, nid, ord, CASE WHEN odid != 0 THEN odid ELSE did END,
         queue, flags, type, odid, due, ivl, factor, reps, lapses, left, odue, data FROM cards ORDER BY id";
     walk(device, other, cards, &mut cancel, |a, b| {
-        for (row, notes) in [(a, &mut notes_here), (b, &mut notes_there)] {
+        for (side, (row, notes, latest)) in
+            [(a, &mut notes_here, &mut *latest_here), (b, &mut notes_there, &mut *latest_there)].into_iter().enumerate()
+        {
             if let Some(row) = row {
+                activity(latest, row.get(1)?, true);
                 notes.see_card(row.get(3)?, row.get(4)?, row.get(5)?);
+                if let Some(first) = notes_versions.get_mut(&row.get::<_, i64>(3)?) {
+                    see_first_card(&mut first[side], row.get(4)?, row.get(5)?);
+                }
             }
         }
         match (a, b) {
@@ -386,26 +478,56 @@ fn compare(
                     let (seen_here, seen_there) = (reviewed_here.contains(&card), reviewed_there.contains(&card));
                     let apart = credit.last_shared.is_none();
                     let (left, right) = credit.sides((a.get(1)?, a.get(2)?), (b.get(1)?, b.get(2)?));
-                    here.cards_changed += u64::from(left && (chosen || !(seen_here || apart && seen_there)));
-                    there.cards_changed += u64::from(right && (chosen || !(seen_there || apart && seen_here)));
+                    let left = left && (chosen || !(seen_here || apart && seen_there));
+                    let right = right && (chosen || !(seen_there || apart && seen_here));
+                    if left && right {
+                        versions.cards += 1;
+                        times.see(a.get(1)?, b.get(1)?);
+                    } else {
+                        here.cards_changed += u64::from(left);
+                        there.cards_changed += u64::from(right);
+                    }
                 }
             }
             _ => {}
         }
         Ok(())
     })?;
-    for (side, notes, conn) in [(&mut *here, &notes_here, device), (&mut *there, &notes_there, other)] {
-        let names = deck_names(conn)?;
-        side.notes_added = by_deck(&notes.added, &names);
-        side.notes_edited = by_deck(&notes.edited, &names);
-    }
-
     // A deck's `common` holds the day's counters and whether it is folded.
     let decks = "SELECT id, name, mtime_secs, usn, kind FROM decks";
+    let decks_here = named_rows(device, decks, latest_here)?;
+    let decks_there = named_rows(other, decks, latest_there)?;
+    here.notes_added = by_deck(notes_here.added.values().map(|first| first.map(|(_, deck)| deck)), &decks_here);
+    here.notes_edited = by_deck(notes_here.edited.values().map(|first| first.map(|(_, deck)| deck)), &decks_here);
+    there.notes_added = by_deck(notes_there.added.values().map(|first| first.map(|(_, deck)| deck)), &decks_there);
+    there.notes_edited = by_deck(notes_there.edited.values().map(|first| first.map(|(_, deck)| deck)), &decks_there);
+    // Both first cards must agree on the deck's identity and name. The device
+    // supplies both the id and name; a move or rename supplies no shared context.
+    versions.notes = by_deck(
+        notes_versions.values().map(|first| match *first {
+            [Some((_, a)), Some((_, b))] if a == b => match (decks_here.get(&a), decks_there.get(&b)) {
+                (Some(left), Some(right)) if left.0 == right.0 => Some(a),
+                _ => None,
+            },
+            _ => None,
+        }),
+        &decks_here,
+    );
     let presets = "SELECT id, name, mtime_secs, usn, config FROM deck_config";
-    (here.decks, there.decks) = named(&named_rows(device, decks)?, &named_rows(other, decks)?, &credit);
-    (here.presets, there.presets) = named(&named_rows(device, presets)?, &named_rows(other, presets)?, &credit);
-    (here.notetypes, there.notetypes) = named(&notetypes(device)?, &notetypes(other)?, &credit);
+    (here.decks, there.decks, versions.decks) = named(&decks_here, &decks_there, &credit, &mut times);
+    (here.presets, there.presets, versions.presets) = named(
+        &named_rows(device, presets, latest_here)?,
+        &named_rows(other, presets, latest_there)?,
+        &credit,
+        &mut times,
+    );
+    (here.notetypes, there.notetypes, versions.notetypes) = named(
+        &notetypes(device, latest_here)?,
+        &notetypes(other, latest_there)?,
+        &credit,
+        &mut times,
+    );
+    result.later_version = times.later;
     result.settings_differ = settings(device)? != settings(other)?;
     Ok(result)
 }

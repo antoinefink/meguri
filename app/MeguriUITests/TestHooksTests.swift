@@ -392,6 +392,7 @@ final class TestHooksTests: XCTestCase {
             "settings/sync/keep-collection/sending",
             "settings/sync/keep-collection/stopped",
             "settings/sync/keep-collection/upload-only",
+            "settings/sync/keep-collection/versions",
             "settings/sync/meguri-applying",
             "settings/sync/meguri-checking-media",
             "settings/sync/meguri-connected",
