@@ -1120,10 +1120,15 @@ EOF
 @test "a recording stops itself at the limit and frees the lease; record stop then warns" {
   local u
   u="$(lease_in_sandbox iphone)"
+  export FX_RECORD_DATE_MARKER="$BATS_TEST_TMPDIR/date-read" FX_RECORD_DATE_SAMPLES="$BATS_TEST_TMPDIR/date-samples"
+  stub date 'if [ "$*" != "+%s" ]; then exec /bin/date "$@"; fi
+perl -MTime::HiRes=time -e "print time, qq(\n)" >>"$FX_RECORD_DATE_SAMPLES"
+if [ -e "$FX_RECORD_DATE_MARKER" ]; then echo 101; else touch "$FX_RECORD_DATE_MARKER"; echo 100; fi'
   MEGURI_RECORD_MAX_SECONDS=1 mg record start --device "$u"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || { printf 'record start exited %s\n%s\n%s\n' "$status" "$output" "$stderr"; cat "$result"; return 1; }
   for _ in $(seq 1 60); do [ -e "$MEGURI_HOST_LEASE_DIR" ] || break; sleep 0.1; done
   [ ! -e "$MEGURI_HOST_LEASE_DIR" ]
+  awk 'NR == 1 { first = $1 } NR == 2 { if ($1 - first < 1) exit 1; seen = 1 } END { if (!seen) exit 1 }' "$FX_RECORD_DATE_SAMPLES"
   mg record stop --device "$u"
   [ "$status" -eq 0 ]
   [ "$(field .status)" = warn ]
@@ -1135,7 +1140,7 @@ EOF
   local u state live
   u="$(lease_in_sandbox iphone)"
   MEGURI_RECORD_MAX_SECONDS=1 mg record start --device "$u"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || { printf 'record start exited %s\n%s\n%s\n' "$status" "$output" "$stderr"; cat "$result"; return 1; }
   state="$SB/build/mg/record/active/$u.json"
   for _ in $(seq 1 60); do [ -e "$MEGURI_HOST_LEASE_DIR" ] || break; sleep 0.1; done
   [ ! -e "$MEGURI_HOST_LEASE_DIR" ]
