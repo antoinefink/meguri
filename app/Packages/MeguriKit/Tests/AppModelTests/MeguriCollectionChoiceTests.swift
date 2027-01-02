@@ -109,6 +109,12 @@ import Testing
         #expect(MeguriChoiceText.versionRows(.init(cards: 2, decks: named, noteTypes: named, presets: named)).map(\.title)
             == ["2 cards", "2 note types", "2 decks", "2 deck presets"])
     }
+    @Test func partialDeckCoverageKeepsItsCount() {
+        let versions = MeguriSetupVersions(notes: .init(notes: 10, decks: [.init(name: "Geography", notes: 1)]))
+        let rows = MeguriChoiceText.versionRows(versions)
+        #expect(rows.map(\.title) == ["10 notes"])
+        #expect(rows.map(\.detail) == ["Geography 1"])
+    }
     @Test func pairedVersionsDoNotHideExclusiveLossesOrSettings() {
         let value = MeguriSetupComparison(device: .init(notesAdded: .init(notes: 3)), server: .init(reviews: 2),
             versions: .init(notes: .init(notes: 27), noteTypes: .init(count: 1)), laterVersion: .server, settingsDiffer: true)
@@ -134,6 +140,7 @@ import Testing
         let settingsAndRows = MeguriSetupComparison(device: .init(notesAdded: .init(notes: 3)), server: .init(), settingsDiffer: true)
         #expect(MeguriChoiceText.loss(.device, settingsAndRows, now: now)
             == "You lose 3 notes from this \(MeguriChoiceText.device). This also replaces settings or tags on this \(MeguriChoiceText.device).")
+        #expect(MeguriChoiceText.loss(.server, settingsAndRows, now: now) == "Only settings and tags can change.")
         #expect(MeguriChoiceText.summary(settingsAndRows) == "The collections differ in content and settings or tags. Keeping either collection replaces the other.")
     }
     @Test func readyActivityUsesOnlyRecordedMillisecondsAndAlwaysNamesBothSides() {
@@ -158,11 +165,17 @@ import Testing
             lastChangeMs: 1_799_000_000_000, lastReviewMs: 1_800_000_000_000)
         for side in [MeguriChoiceText.Side.device, .server] {
             #expect(MeguriChoiceText.activity(side, comparison: nil, fallback: fallback, now: now)
-                == "Last changed \(SyncText.instant(1_800_000_000_000, now: now))")
+                == "Last review\n\(SyncText.instant(1_800_000_000_000, now: now))")
             #expect(MeguriChoiceText.activity(side, comparison: nil, fallback: nil, now: now) == "Latest edit or review unavailable")
             let changeOnly = MeguriSetupSide(notes: 27, cards: 27, reviews: 0, mediaFiles: nil, lastChangeMs: 1_799_000_000_000)
             #expect(MeguriChoiceText.activity(side, comparison: nil, fallback: changeOnly, now: now)
                 == "Last changed \(SyncText.instant(1_799_000_000_000, now: now))")
+            for change in [1_800_000_000_000, 1_800_000_001_000] as [Int64] {
+                let changed = MeguriSetupSide(notes: 27, cards: 27, reviews: 1, mediaFiles: nil,
+                    lastChangeMs: change, lastReviewMs: 1_800_000_000_000)
+                #expect(MeguriChoiceText.activity(side, comparison: nil, fallback: changed, now: now)
+                    == "Last changed \(SyncText.instant(change, now: now))")
+            }
             for change in [nil, 0, -1, 253_402_300_800_000, Int64.max] as [Int64?] {
                 let reviewOnly = MeguriSetupSide(notes: 27, cards: 27, reviews: 1, mediaFiles: nil,
                     lastChangeMs: change, lastReviewMs: 1_800_000_000_000)

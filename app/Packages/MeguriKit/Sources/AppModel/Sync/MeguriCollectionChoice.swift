@@ -186,7 +186,7 @@ public enum MeguriChoiceText {
                 : SyncText.format("sync.choice.loses.server", list))
         }
         if value.settingsDiffer {
-            if value.versions.isEmpty && value.device.isEmpty && value.server.isEmpty {
+            if sentences.isEmpty {
                 sentences.append(SyncText.value("sync.choice.loses.settings"))
             } else {
                 sentences.append(side == .device ? named("sync.choice.loses.settingsAlso.device")
@@ -206,12 +206,11 @@ public enum MeguriChoiceText {
             return value.device.isEmpty && value.server.isEmpty && !value.settingsDiffer ? versions
                 : versions + " " + SyncText.value("sync.choice.versions.summary.otherChanges")
         }
-        switch (value.device.isEmpty, value.server.isEmpty, value.settingsDiffer) {
-        case (true, true, false): return SyncText.value("sync.choice.summary.same")
-        case (true, true, true): return SyncText.value("sync.choice.summary.settings")
-        case (false, true, false): return named("sync.choice.summary.deviceAhead")
-        case (true, false, false): return named("sync.choice.summary.serverAhead")
-        case (_, _, true): return SyncText.value("sync.choice.summary.contentAndSettings")
+        switch (value.device.isEmpty, value.server.isEmpty) {
+        case (true, true): return SyncText.value("sync.choice.summary.settings")
+        case _ where value.settingsDiffer: return SyncText.value("sync.choice.summary.contentAndSettings")
+        case (false, true): return named("sync.choice.summary.deviceAhead")
+        case (true, false): return named("sync.choice.summary.serverAhead")
         default: return SyncText.value("sync.choice.summary.both")
         }
     }
@@ -224,8 +223,8 @@ public enum MeguriChoiceText {
                 ?? SyncText.value("sync.choice.latestActivity.unavailable")
         }
         let review = validActivity(fallback?.lastReviewMs)
-        if let change = validActivity(fallback?.lastChangeMs) {
-            return SyncText.format("sync.choice.lastChanged", SyncText.instant(max(change, review ?? change), now: now))
+        if let change = validActivity(fallback?.lastChangeMs), change >= (review ?? change) {
+            return SyncText.format("sync.choice.lastChanged", SyncText.instant(change, now: now))
         }
         return review.map { SyncText.format("sync.choice.lastReview", SyncText.instant($0, now: now)) }
             ?? SyncText.value("sync.choice.latestActivity.unavailable")
@@ -236,7 +235,7 @@ public enum MeguriChoiceText {
     }
     private static func decks(_ value: MeguriSetupDifference.Notes) -> String? {
         guard let first = value.decks.first else { return nil }
-        if value.decks.count == 1, value.otherDecks == 0 { return first.name }
+        if value.decks.count == 1, value.otherDecks == 0, first.notes == value.notes { return first.name }
         var names = value.decks.map { SyncText.format("sync.choice.deck", $0.name, Int64(clamping: $0.notes)) }
         if value.otherDecks > 0 { names.append(SyncText.format("sync.choice.moreDecks", Int64(clamping: value.otherDecks))) }
         return names.joined(separator: " · ")

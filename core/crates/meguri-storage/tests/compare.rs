@@ -436,6 +436,20 @@ fn shared_notes_name_only_a_matching_first_card_deck_on_both_sides() {
 }
 
 #[test]
+fn shared_notes_keep_partial_common_deck_counts_after_a_card_moves() {
+    let pair = pair();
+    write(&pair.other, |scope| {
+        edit_note(scope, 1, 2_000, 0);
+        edit_note(scope, 2, 2_000, 0);
+        edit_card(scope, 2, 2_000, |card| card.deck_id = DeckId(12));
+    });
+    let compared = pair.compare_until(false, &|| false).unwrap();
+    assert_eq!(compared.versions.notes.notes, 2);
+    assert_eq!(compared.versions.notes.decks, vec![DeckCount { deck: "Geography".into(), notes: 1 }]);
+    assert_eq!(compared.versions.notes.other_decks, 0);
+}
+
+#[test]
 fn equal_counts_and_names_never_pair_distinct_identities() {
     let pair = pair();
     for (collection, id) in [(&pair.device, 101), (&pair.other, 102)] {
